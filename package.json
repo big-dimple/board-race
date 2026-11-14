@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Landscape-first cel-shaded arcade boat racing with drift-to-flight challenges.",
+  "description": "Responsive cel-shaded arcade boat racing with drift-to-flight challenges.",
   "scripts": {
     "verify:rider": "node harness/rider.mjs",
     "dev": "vite",
@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "shot": "node harness/screenshot.mjs",
     "verify:smoke": "node harness/screenshot.mjs --verify-smoke",
+    "verify:portrait": "node harness/portrait.mjs",
+    "verify:portrait-overlays": "node harness/portrait-overlays.mjs",
     "verify:collision": "node harness/collision.mjs",
     "verify:audio": "node harness/audio.mjs",
     "verify:team": "node harness/team.mjs",

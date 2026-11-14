@@ -31,7 +31,7 @@ export class HighlightDirector {
   private readonly camPosSmooth = new THREE.Vector3();
   private readonly lookAtSmooth = new THREE.Vector3();
 
-  constructor() {}
+  constructor(private readonly mobilePortraitFraming = false) {}
 
   start(clip: HighlightClip): void {
     this.clip = clip;
@@ -215,6 +215,17 @@ export class HighlightDirector {
         this.boatPos.y + 0.5,
         this.boatPos.z + this.forward.z * 4.2,
       );
+    }
+
+    // Full-width phone portrait has a much narrower horizontal view than the
+    // authored landscape shot. Pull back and widen modestly so the replay
+    // keeps the boat and surrounding action in frame without a fisheye lens.
+    const portrait = this.mobilePortraitFraming
+      ? Math.max(0, Math.min(1, (0.95 - camera.aspect) / 0.5))
+      : 0;
+    if (portrait > 0) {
+      this.targetCamPos.sub(this.targetLookAt).multiplyScalar(1 + 0.18 * portrait).add(this.targetLookAt);
+      targetFov += 10 * portrait;
     }
 
     // Handle clean angle cuts

@@ -1,6 +1,6 @@
 # Board Race Working Notes
 
-Board Race is a landscape-only Three.js arcade boat racer. The boat advances
+Board Race is a Three.js arcade boat racer for desktop and landscape or portrait phones. The boat advances
 automatically; players steer, drift/air-brake, and trigger flight.
 
 ## Required Context
@@ -19,6 +19,10 @@ automatically; players steer, drift/air-brake, and trigger flight.
 - `npm run build` type-checks and builds production assets.
 - `npm run verify:smoke` checks desktop and `844x390` mobile boot, rendering,
   and the current critical HUD contracts.
+- `npm run verify:portrait` checks portrait selection, WebGL, safe areas, touch,
+  rotation and selected gameplay overlays in Chromium emulation.
+- `npm run verify:portrait-overlays` checks result and replay layouts; use
+  `SAFE_ONLY=1` (PowerShell: `$env:SAFE_ONLY=1`) for injected safe insets.
 - `npm run verify:collision` and `verify:audio` are targeted diagnostics for
   changes in those domains; they are not routine release gates.
 - After staging reviewed files, `npm run release:checked -- "type: message"`
@@ -36,7 +40,7 @@ automatically; players steer, drift/air-brake, and trigger flight.
 - Preserve the unified `BoatInput` contract and 60 Hz fixed-step simulation.
 - Keep action edges separate from physical holds. Keyboard repeat may restore
   steering/drift after focus loss, but must not recreate a flight edge.
-- Support desktop and landscape phone. Portrait remains a blocking rotate prompt.
+- Support desktop and both phone orientations. Rotating releases mobile holds and pending edges; it does not block play.
 - Mobile steering changes may affect only the left-thumb area; drift/air-brake
   and flight retain their right-thumb ownership.
 - Keep one player-owned flight branch. Gate-to-landing recovery must not
@@ -54,8 +58,9 @@ automatically; players steer, drift/air-brake, and trigger flight.
   measured before/after resource or rendering metric.
 - Do not hide action information by brightening the whole scene. Reuse pools and
   avoid unbounded allocation in fixed-step paths.
-- Pixel changes require desktop and `844x390` screenshots. Physics, lifecycle,
-  audio, records, or input changes also require their targeted diagnostic.
+- Pixel changes require desktop, `844x390` landscape, and phone-portrait
+  screenshots. Physics, lifecycle, audio, records, or input changes also require
+  their targeted diagnostic.
 
 ## Delivery
 

@@ -737,3 +737,67 @@
   transition:opacity .18s ease-out;
 }
 .driver-select.launch-pending .driver-launch-status { opacity:1; visibility:visible; }
+
+/* Portrait is an authored selection layout, not a scaled landscape screen.
+   Keep the identity and both actions in flow so short phones can scroll. */
+@media (max-width: 900px) and (orientation: portrait) {
+  .driver-select {
+    grid-template-rows: auto auto auto auto;
+    align-content: safe center;
+    gap: 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    background: linear-gradient(180deg, rgba(4,7,20,.9), rgba(8,13,42,.82));
+  }
+  .driver-select-header { width: 100%; padding-inline: 32px; box-sizing: border-box; }
+  .driver-select-kicker { font-size: 8px; line-height: 1.3; }
+  .driver-select-title { margin-top: 4px; font-size: clamp(23px, 7vw, 32px); }
+  .driver-select-objective { font-size: 10px; line-height: 1.4; margin-top: 5px; }
+  .driver-featured {
+    width: min(100%, 500px);
+    min-height: 342px;
+    height: clamp(342px, calc(100dvh - 210px), 440px);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(130px, 1fr) 44px auto;
+    grid-template-areas: 'portrait radar' 'previous next' 'identity identity';
+    gap: 10px;
+  }
+  .driver-portrait-frame { align-self: stretch; max-height: none; height: 100%; }
+  .driver-portrait { min-height: 0; object-fit: cover; }
+  .driver-mood { bottom: 6px; left: 6px; font-size: 10px; padding: 5px; }
+  .driver-radar-wrap { max-height: none; height: 100%; padding: 8px 4px; }
+  .driver-radar-title { font-size: 11px; line-height: 1.3; }
+  .driver-radar-note { font-size: 9px; line-height: 1.4; }
+  .driver-radar { max-height: none; }
+  .driver-roster-index { left: 8px; top: 8px; min-width: 54px; transform: none; font-size: 10px; }
+  .driver-switch-control {
+    position: static; width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0;
+    background: rgba(8,13,42,.9); border-inline-width: 2px;
+  }
+  .driver-switch-previous { grid-area: previous; }
+  .driver-switch-next { grid-area: next; }
+  .driver-switch-icon { font-size: 32px; }
+  .driver-switch-label { display: block; color: var(--driver-color); font: 800 11px/1 system-ui, sans-serif; }
+  .driver-identity { align-self: end; overflow: visible; gap: 0 6px; }
+  .driver-specialty { font-size: 10px; padding: 4px 7px; }
+  .driver-name { margin-top: 6px; font-size: clamp(30px, 9vw, 40px); }
+  .driver-meta { margin-top: 7px; font-size: 16px; }
+  .driver-quote { margin-top: 6px; font-size: 11px; white-space: normal; line-height: 1.4; }
+  .driver-trait { margin-top: 6px; padding: 5px 6px; font-size: 10px; line-height: 1.4; white-space: normal; }
+  .driver-carousel { display: none; }
+  .driver-select-footer { gap: 10px; min-height: 48px; }
+  .driver-coach-button { position: static; flex: 0 0 48px; width: 48px; height: 48px; transform: none; }
+  .driver-select-go { flex: 1; min-width: 0; min-height: 48px; font-size: 16px; }
+  .driver-controller-status { display: none; }
+  .driver-select-fullscreen {
+    position: static; justify-self: center; width: 100%; min-height: 44px;
+    justify-content: center; padding: 6px 10px; gap: 10px;
+    box-sizing: border-box; animation: none; box-shadow: none;
+  }
+  .driver-select-fullscreen-icon { width: 26px; height: 26px; font-size: 18px; }
+  .driver-select-fullscreen-text { flex-direction: row; align-items: center; gap: 8px; }
+  .driver-select-fullscreen-text b { font-size: 13px; }
+  .driver-select-fullscreen-text small { font-size: 10px; }
+}

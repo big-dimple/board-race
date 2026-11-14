@@ -507,3 +507,29 @@
     font-size: 12px;
   }
 }
+/* Portrait player: controls have their own rows rather than shrinking hit targets. */
+@media (orientation: portrait) and (max-width: 700px) {
+  .highlight-header { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); }
+  .highlight-rec-specs { display: none; }
+  .highlight-broadcast-title { justify-self: end; font-size: 11px; letter-spacing: 0; }
+  .highlight-telemetry { grid-column: 1 / -1; justify-content: space-between; gap: 6px; font-size: 10px; }
+  .highlight-cam-tag { min-width: 0; padding: 3px 5px; letter-spacing: 0; }
+  .highlight-speed-tag { flex-shrink: 0; }
+  .highlight-stunt-banner { top: calc(max(12px, env(safe-area-inset-top)) + 78px); box-sizing: border-box; width: calc(100% - 24px); max-width: 400px; padding: 8px 10px; }
+  .highlight-stunt-title { margin: 4px 0; font-size: 20px; }
+  .highlight-stunt-detail { font-size: 12px; }
+  .highlight-controls-bar { display: grid; grid-template-columns: 44px 44px minmax(0, 1fr); gap: 8px; padding: 10px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+  .highlight-btn-play, .highlight-btn-restart { min-width: 44px; min-height: 44px; padding: 0; }
+  .highlight-btn-continue { grid-column: 3; grid-row: 1; min-width: 0; min-height: 44px; padding: 8px; font-size: 12px; }
+  .highlight-eq-visualizer { display: none; }
+  .highlight-scrubber-wrap { grid-column: 1 / -1; grid-row: 2; min-width: 0; gap: 8px; }
+  .highlight-time-display { min-width: 82px; font-size: 11px; }
+  .highlight-scrubber-track { height: 44px; background: transparent; touch-action: manipulation; }
+  .highlight-scrubber-track::before { content: ''; position: absolute; inset: 18px 0; border-radius: 4px; background: rgba(255,255,255,.15); }
+  .highlight-scrubber-fill { top: 18px; bottom: 18px; }
+}
+@media (orientation: portrait) and (max-width: 700px) {
+  .highlight-controls-bar { grid-template-columns: 44px 64px minmax(0, 1fr); }
+  .highlight-btn-restart { white-space: nowrap; font-size: 13px; }
+
+}

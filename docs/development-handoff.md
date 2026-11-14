@@ -1,42 +1,19 @@
 # Board Race 开发交接
 
-状态：首轮昼夜随玩家本地时间完成（build + smoke 双端 + team 全绿，双端昼夜截图已审）。
+## 当前工作：手机竖屏适配
 
-## 当前工作包
+- 本次工作基于 `ab72bf69cae445df466c9cd204dba9fda96ce5dc`，在独立目录实现。竖屏不再阻止开赛：保留左侧转向、右侧漂移/刹车及飞行；旋转、失焦和取消触摸时清理输入。
+- 镜头、选角、赛中 HUD、排行榜、回放、荣誉墙和 Final 分别适配窄屏及安全区，手机回放限制渲染倍率。桌面和横屏保留既有交互。
+- 构建版本标记：普通本地构建为 `dev`；Cloudflare Pages 提供有效的 `CF_PAGES_COMMIT_SHA` 时采用该值；显式的非 `dev` `VITE_GIT_SHA` 优先。
 
-- 目标（用户 2026-09-27 两件）：
-  1. 答复「过终点无事件激活是否为手机 Chrome 缓存」——是头号嫌疑而非定论；两个真实 bug
-     （933e18b 修正吞线、7526d8f 漏扫兜底）已在 origin/main，代码库无 service worker，
-     缓存面只剩 HTTP 缓存的旧 index.html 或挂起未重载的标签页。确认方法：硬刷新后复打；
-     仍复现则看 console 有无 `[race] Final portal seatbelt` warn（有=旧 bundle；
-     无且无 finale=前置条件类新 bug，需 console 证据）。
-  2. 首轮白天/黑夜由玩家本地时间决定——已实现。
-- 已完成：
-  - `src/core/timeOfDay.ts`：新增 `localTimeSeed()`（18:00–05:59 本地 → night）与构造函数
-    `seed` 参数；交替改为 `(round + parity) % 2`，`reset()` 保留 seed；`?tod=` 覆盖不变。
-  - `src/main.ts`：非 harness 下以 `localTimeSeed()` 播种首轮；harness 固定白天 seed 保截图
-    确定性；夜晚首轮（seed 或 `?tod=night`）在 boot 离屏 `lighthouse.warmup()`，白天首轮
-    维持 finale 演出内预热；新增 `night-start` 场景与 `__harness.todSeedProbe()`。
-  - `harness/screenshot.mjs`：smoke 双端断言 seed 窗口（5/6/12/18/23 时）与 harness
-    首轮恒白天。
-  - `docs/llmwiki.md`：昼夜合同更新为首轮本地时间播种 + 逐轮交替；灯塔光束预热跟随 seed。
-- Owner：`src/core/timeOfDay.ts`、`src/main.ts`、`harness/screenshot.mjs`、`docs/llmwiki.md`、本文。
+## 已验证
 
-## 验证与证据
+- `npm run build`、`npm run verify:smoke`（桌面及 844×390 横屏）、`npm run verify:portrait`、`npm run verify:portrait-overlays`、`npm run verify:team`、`npm run verify:audio` 通过。移动回归覆盖 320×568、360×640、390×844、430×932，真实 Chromium/WebGL2 软件渲染、双指组合操作、方向切换、安全区、HUD、回放和荣誉墙；另外检查桌面与横屏覆盖层。音频测试可用 `CHROME_PATH` 指定本机浏览器。
+- 这些是 Windows Edge/Chromium 的浏览器模拟，安全区部分通过测试注入，**不是实体手机验收**；截图预览只做了组件级检查，未恢复退休入口。截图与机器可读结果在本地忽略目录 `shots/`，不进入仓库。
+- `npm audit --omit=dev` 为 0；完整开发依赖审计目前有 2 个 high 项。不要将开发服务器暴露给不可信网络；升级工具链需要单独验证。
 
-- `npm run build` ✅；`npm run verify:smoke` ✅（含 todSeedProbe 窗口断言，桌面+844x390）；
-  `npm run verify:team` ✅。
-- 截图（`shots/tod-seed/`）：`start` / `night-start` × 桌面 / 844x390 四张——夜晚首轮月牙、
-  四芒星、赛道自发光与 HUD 完整，白天首轮无回归。
-- smoke 期间电台「radio copy overflows its column」断言曾间歇失败：base 连跑 3 次全过、
-  分支连跑 5 次全过，判定为既有计时 flaky（`waitForFunction` 超时兜底直接测量），与本次
-  改动无关（harness 下昼夜代码路径逐字节等价）。
+## 待跟进
 
-## 遗留风险
-
-- 现实夜晚首轮时，READY 页与开场演出也是夜空——已属预期表现，未单独截图评审 READY 夜景。
-- 问题 1 仍待用户实机硬刷新复核；若复发取 console warn 分界定位。
-
-## 唯一下一步
-
-用户复核：夜间时段（18:00–06:00）首局应为夜晚；终点冲线问题按上文 console warn 分界反馈。
+- 需要实体手机，尤其 OnePlus 15 Chrome，以及 iOS Safari：核查安全区、触控手感、方向传感器、真实 GPU 性能、发热和浏览器系统栏。模拟测试不能替代这些结果。
+- 既有 Final 入口问题仍需用户硬刷新后提供 console 证据：查看 `[race] Final portal seatbelt` 与 `finale=`。此前修复已进入原基线，不能把本次竖屏测试视为该问题的实体设备复验。
+- 发布后核对 CI/部署状态及线上页面 `meta[name="build-sha"]` 是否与提交一致；GitHub Pages 和 `man.hp666.cc` 的 Cloudflare Pages 是不同部署链，不能仅凭一条链成功断言另一条已更新。

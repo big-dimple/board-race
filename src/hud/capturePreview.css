@@ -97,3 +97,22 @@
 @media (prefers-reduced-motion: reduce) {
   .capture-preview * { animation: none !important; transition: none !important; }
 }
+/* Retired capture component remains usable when embedded, without restoring an entry point. */
+@media (orientation: portrait) and (max-width: 700px) {
+  .capture-preview { box-sizing: border-box; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+  .capture-preview-panel { box-sizing: border-box; grid-template-columns: minmax(0, 1fr); width: 100%; max-height: 100%; overflow-y: auto; touch-action: pan-y; }
+  .capture-preview-media { height: clamp(100px, 27dvh, 250px); box-sizing: border-box; padding: 8px; }
+  .capture-preview-media img { max-height: 100%; }
+  .capture-preview-copy { padding: 12px; }
+  .capture-preview-copy h2 { font-size: 22px; }
+  .capture-preview-hint { min-height: 0; margin-top: 9px; font-size: 13px; }
+  .capture-preview-actions { margin-top: 12px; gap: 8px; }
+  .capture-preview-actions button { min-height: 44px; }
+  .capture-preview-status { min-height: 0; margin-top: 8px; font-size: 12px; }
+  .capture-preview-status:empty { display: none; }
+  .capture-preview-close { width: 44px; height: 44px; }
+}
+@media (orientation: portrait) and (max-width: 700px) {
+  .capture-preview-media { position: relative; overflow: hidden; }
+  .capture-preview-media img { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); object-fit: contain; }
+}

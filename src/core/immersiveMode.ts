@@ -210,7 +210,6 @@ export class ImmersiveModeController {
       this.requestPending = false;
       this.syncUi();
     });
-    this.lockLandscape();
   }
 
   private rejectRequest(): void {
@@ -253,17 +252,6 @@ export class ImmersiveModeController {
   private isStandaloneDisplay(): boolean {
     const iosNavigator = navigator as Navigator & { standalone?: boolean };
     return matchMedia('(display-mode: standalone)').matches || iosNavigator.standalone === true;
-  }
-
-  private async lockLandscape(): Promise<void> {
-    try {
-      const orientation = screen.orientation as ScreenOrientation & {
-        lock?: (orientation: 'landscape') => Promise<void>;
-      };
-      await orientation?.lock?.('landscape');
-    } catch {
-      // CSS keeps portrait blocked when fullscreen/orientation lock is unavailable.
-    }
   }
 
   private readyEntryAvailable(): boolean {

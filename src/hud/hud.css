@@ -3957,3 +3957,97 @@ body:has(.hud-medal-ceremony.on) .hud-radio,
   .hud-missile-tutor-main { font-size: 12px; padding: 9px 4px; }
   .hud-missile-tutor-sub { font-size: 9.5px; padding: 7px 3px; margin-top: 8px; }
 }
+
+
+/* Portrait phones use a separate vertical information hierarchy. The route
+   remains clear between the top status stack and the bottom thumb controls. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .hud-topleft { width: auto; max-width: calc(100% - 20px); gap: 4px; }
+  .hud-topleft .hud-panel { width: auto; flex: 0 0 auto; }
+  .hud-lap-val, .hud-pos-num { white-space: nowrap; }
+  .hud-pos-gap { max-width: 64px; }
+  /* Critical guidance owns the first band below race status. Transient
+     celebratory copy uses a separate lower band instead of crossing it. */
+  .hud-wrongway {
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    top: calc(env(safe-area-inset-top) + 45px);
+    transform: none;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    font-size: 14px;
+    line-height: 1.25;
+    white-space: normal;
+    text-align: center;
+  }
+  .hud-wrongway.on { animation-name: hud-portrait-wrongflash; }
+  /* The high-priority warning temporarily owns this band; qualification
+     status returns as soon as the warning clears. */
+  .hud:has(.hud-wrongway.on) .hud-finallap { visibility: hidden; }
+  @media (prefers-reduced-motion: reduce) {
+    .hud-wrongway.on { animation: none; opacity: 1; }
+  }
+  .hud-impact .hud-impact-copy { top: calc(env(safe-area-inset-top) + 112px) !important; }
+  .hud-impact .hud-impact-kicker { font-size: 12px !important; line-height: 1.1; }
+  .hud-impact .hud-impact-title { font-size: 22px !important; line-height: 1.1; }
+  .hud-impact .hud-impact-detail { font-size: 12px !important; line-height: 1.2; }
+  .hud-flight-prompt {
+    /* A dedicated top-right column stays clear of the full ranking/radio
+       container, including its temporarily hidden content. */
+    left: calc(max(8px, env(safe-area-inset-left)) + 176px);
+    right: max(8px, env(safe-area-inset-right));
+    top: calc(env(safe-area-inset-top) + 78px);
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    box-sizing: border-box;
+    display: block;
+    padding: 7px 8px;
+    transform: translateY(-6px);
+  }
+  .hud-flight-prompt.on { transform: translateY(0); }
+  .hud-flight-prompt::before, .hud-flight-prompt::after { display: none; }
+  /* The copy names the visible 飞 control; removing the large keycap leaves
+     enough room for the actual action and rule at 320px. */
+  .hud-flight-prompt .hud-keycap { display: none; }
+  .hud-flight-prompt-copy { min-width: 0; }
+  .hud-flight-prompt-en { font-size: 9px; }
+  .hud-flight-prompt-cn { margin-top: 2px; font-size: 16px; line-height: 1.1; white-space: normal; overflow-wrap: anywhere; }
+  .hud-flight-prompt-rule { margin-top: 3px; font-size: 10px; line-height: 1.2; white-space: normal; }
+
+  .hud-medal-art {
+    left: 50%;
+    top: max(calc(env(safe-area-inset-top) + 95px), 26%);
+    width: min(42vw, 23vh, 180px);
+    max-height: 23vh;
+  }
+  .hud-medal-copy {
+    left: max(16px, env(safe-area-inset-left));
+    right: max(16px, env(safe-area-inset-right));
+    top: 42%;
+    width: auto;
+    transform: none;
+    align-items: center;
+    text-align: center;
+  }
+  .hud-medal-title { font-size: clamp(30px, 9vw, 42px); }
+  .hud-medal-count, .hud-medal-tier, .hud-medal-next, .hud-medal-foot {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .hud-medal-continue { min-height: 44px; }
+}
+
+
+@media (pointer: coarse) and (orientation: portrait) {
+  body:has(.hud-impact.on) .race-tower-head,
+  body:has(.hud-impact.on) .race-tower-list { visibility: hidden; }
+}
+
+
+/* The landscape warning animation translates around a 50% anchor; the
+   portrait band is inset on both sides and must never inherit that shift. */
+@keyframes hud-portrait-wrongflash {
+  from { opacity: .85; }
+  to { opacity: 1; }
+}

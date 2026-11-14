@@ -609,25 +609,68 @@ async function verifyMode(browser, mobile) {
     const r = el.getBoundingClientRect();
     return r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight;
   }, null, { timeout: 15000 }).catch(() => {});
-  const viewport = page.viewportSize();
-  const radio = await elementRect(page, '.race-radio.broadcast.on');
-  const radioCopy = await elementRect(page, '.race-radio-copy');
-  const radioBody = await elementRect(page, '.race-radio-body');
-  assert.ok(radio && radio.left >= 0 && radio.right <= viewport.width && radio.top >= 0 && radio.bottom <= viewport.height,
-    `${label}: radio is outside the viewport: ${JSON.stringify(radio)}`);
-  assert.ok(radioCopy && radioBody && radioBody.left >= radioCopy.left && radioBody.right <= radioCopy.right + 1 &&
-    radioBody.top >= radioCopy.top && radioBody.bottom <= radioCopy.bottom + 1,
-  `${label}: radio copy overflows its column`);
-  const radioFlow = await page.evaluate(() => {
-    const copy = document.querySelector('.race-radio-copy');
-    const body = document.querySelector('.race-radio-body');
-    if (!(copy instanceof HTMLElement) || !(body instanceof HTMLElement)) return null;
-    return {
-      copyFits: copy.scrollWidth <= copy.clientWidth + 1 && copy.scrollHeight <= copy.clientHeight + 1,
-      bodyFits: body.scrollWidth <= body.clientWidth + 1 && body.scrollHeight <= body.clientHeight + 1,
+  // Measure one active card atomically: cross-frame rectangles can disagree
+  // during its slide animation. Visible CJK glyphs can extend below a tight
+  // line box without clipping (Windows: scrollHeight 39 vs clientHeight 37).
+  // Check the real text/column/card/viewport and clipping ancestors instead.
+  await page.evaluate(() => document.fonts.ready);
+  const radioSnapshot = await page.evaluate(() => {
+    const card = document.querySelector('.race-radio.broadcast.on:not(.blocked)');
+    const copy = card?.querySelector('.race-radio-copy');
+    const body = card?.querySelector('.race-radio-body');
+    const avatar = card?.querySelector('.race-radio-avatar');
+    if (!(card instanceof HTMLElement) || !(copy instanceof HTMLElement) || !(body instanceof HTMLElement) ||
+        !(avatar instanceof HTMLElement)) return null;
+    const rect = (r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
+    const radio = rect(card.getBoundingClientRect());
+    const radioCopy = rect(copy.getBoundingClientRect());
+    const radioBody = rect(body.getBoundingClientRect());
+    const avatarRect = avatar.getBoundingClientRect();
+    const style = getComputedStyle(card);
+    const inner = {
+      left: radio.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+      right: radio.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight),
+      top: radio.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
+      bottom: radio.bottom - parseFloat(style.borderBottomWidth) - parseFloat(style.paddingBottom),
     };
+    const violations = [];
+    const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+    let textRects = 0;
+    for (let node; (node = walker.nextNode());) {
+      if (!node.textContent.trim()) continue;
+      const range = document.createRange(); range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        textRects++;
+        const fail = (reason) => violations.push({ reason, text: node.textContent, rect: rect(r) });
+        if (r.left < inner.left - 1 || r.right > inner.right + 1 || r.top < inner.top - 1 || r.bottom > inner.bottom + 1) fail('card-content');
+        if (r.left < radioCopy.left - 1 || r.right > radioCopy.right + 1) fail('copy-column');
+        if (r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1) fail('viewport');
+        if (r.left < avatarRect.right - 1 && r.right > avatarRect.left + 1 &&
+            r.top < avatarRect.bottom - 1 && r.bottom > avatarRect.top + 1) fail('avatar-overlap');
+        for (let ancestor = node.parentElement; ancestor; ancestor = ancestor.parentElement) {
+          const cs = getComputedStyle(ancestor); const ar = ancestor.getBoundingClientRect();
+          const left = ar.left + ancestor.clientLeft, top = ar.top + ancestor.clientTop;
+          const clipX = ['hidden', 'clip', 'auto', 'scroll'].includes(cs.overflowX);
+          const clipY = ['hidden', 'clip', 'auto', 'scroll'].includes(cs.overflowY);
+          if ((clipX && (r.left < left - 1 || r.right > left + ancestor.clientWidth + 1)) ||
+              (clipY && (r.top < top - 1 || r.bottom > top + ancestor.clientHeight + 1))) fail(`clipping-ancestor:${ancestor.className}`);
+        }
+      }
+    }
+    const metrics = (el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight });
+    return { radio, radioCopy, radioBody, textRects, violations,
+      visible: style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) > 0,
+      metrics: { copy: metrics(copy), body: metrics(body) } };
   });
-  assert.ok(radioFlow?.copyFits && radioFlow.bodyFits, `${label}: radio text overflows: ${JSON.stringify(radioFlow)}`);
+  assert.ok(radioSnapshot?.visible && radioSnapshot.textRects > 0, `${label}: radio did not present readable content`);
+  const { radio, radioCopy, radioBody } = radioSnapshot;
+  const viewport = page.viewportSize();
+  assert.ok(radio.left >= 0 && radio.right <= viewport.width && radio.top >= 0 && radio.bottom <= viewport.height,
+    `${label}: radio is outside the viewport: ${JSON.stringify(radio)}`);
+  assert.ok(radioBody.left >= radioCopy.left && radioBody.right <= radioCopy.right + 1 &&
+    radioBody.top >= radioCopy.top && radioBody.bottom <= radioCopy.bottom + 1,
+    `${label}: radio copy overflows its column: ${JSON.stringify(radioSnapshot)}`);
+  assert.deepEqual(radioSnapshot.violations, [], `${label}: radio text is clipped or overlaps: ${JSON.stringify(radioSnapshot)}`);
   if (mobile) {
     const radioCenter = (radio.left + radio.right) / 2;
     const copyCenterDelta = Math.abs((radioCopy.left + radioCopy.right) / 2 - radioCenter);
@@ -846,10 +889,35 @@ async function verifyMode(browser, mobile) {
       titleSize: title instanceof HTMLElement ? getComputedStyle(title).fontSize : '',
     } : null;
   });
-  const impactFits = await page.evaluate(() => {
+  // As with radio text, a visible glyph below its line box is not clipping.
+  // Preserve the width/viewport/placement contracts and check every real clip.
+  const impactFlow = await page.evaluate(() => {
     const copy = document.querySelector(".hud-impact[data-kind='flight-extend'].on .hud-impact-copy");
-    return copy instanceof HTMLElement && copy.scrollWidth <= copy.clientWidth + 1 &&
-      copy.scrollHeight <= copy.clientHeight + 1;
+    if (!(copy instanceof HTMLElement)) return null;
+    const box = copy.getBoundingClientRect(), violations = [];
+    const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+    let textRects = 0;
+    for (let node; (node = walker.nextNode());) {
+      if (!node.textContent.trim()) continue;
+      const range = document.createRange(); range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        textRects++;
+        const fail = (reason) => violations.push({ reason, text: node.textContent,
+          left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+        if (r.left < box.left - 1 || r.right > box.right + 1) fail('copy-width');
+        if (r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1) fail('viewport');
+        for (let p = node.parentElement; p; p = p.parentElement) {
+          const style = getComputedStyle(p), bounds = p.getBoundingClientRect();
+          const left = bounds.left + p.clientLeft, top = bounds.top + p.clientTop;
+          if ((['hidden', 'clip', 'auto', 'scroll'].includes(style.overflowX) &&
+              (r.left < left - 1 || r.right > left + p.clientWidth + 1)) ||
+              (['hidden', 'clip', 'auto', 'scroll'].includes(style.overflowY) &&
+              (r.top < top - 1 || r.bottom > top + p.clientHeight + 1))) fail('clipping-ancestor:' + p.className);
+        }
+      }
+    }
+    return { textRects, violations, scrollWidth: copy.scrollWidth, clientWidth: copy.clientWidth,
+      scrollHeight: copy.scrollHeight, clientHeight: copy.clientHeight };
   });
   assert.ok(impact && impact.left >= 0 && impact.right <= viewport.width && impact.top >= 0 &&
     impact.bottom <= viewport.height, `${label}: flight extension feedback is outside the viewport: ${JSON.stringify(impact)}`);
@@ -860,7 +928,8 @@ async function verifyMode(browser, mobile) {
     ? impact && impact.top >= viewport.height * 0.14 && impact.bottom <= viewport.height * 0.34
     : impact && impact.top >= viewport.height * 0.18 && impact.bottom <= viewport.height * 0.34;
   assert.ok(impactBand, `${label}: flight extension feedback left its above-boat band: ${JSON.stringify(impact)}`);
-  assert.equal(impactFits, true, `${label}: flight extension copy overflows its layout box`);
+  assert.ok(impactFlow?.textRects > 0 && impactFlow.violations.length === 0,
+    `${label}: flight extension text is clipped: ${JSON.stringify(impactFlow)}`);
   if (mobile) {
     for (const selector of ['.mobile-mode', '[data-mobile-action="left"]', '[data-mobile-action="right"]',
       '[data-mobile-action="flight"]', '[data-mobile-action="drift"]']) {

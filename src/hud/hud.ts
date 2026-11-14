@@ -1398,15 +1398,20 @@ export class HUD {
       else if (riderX > viewLeft + viewWidth * 0.5 + sideDeadZone) this.driverPowerSide[seat] = -1;
     }
     const localX = riderX - viewLeft;
-    const localTargetX = mobile
-      ? Math.max(116, Math.min(viewWidth - 250, localX + 132))
-      : compact
-        ? Math.max(116, viewWidth - 205)
-        : Math.max(90, Math.min(viewWidth - 90, localX + this.driverPowerSide[seat] * 150));
+    const portraitMobile = mobile && innerHeight > innerWidth;
+    const localTargetX = portraitMobile
+      ? Math.min(viewWidth - 58, Math.max(viewWidth * 0.7, localX + 70))
+      : mobile
+        ? Math.max(116, Math.min(viewWidth - 250, localX + 132))
+        : compact
+          ? Math.max(116, viewWidth - 205)
+          : Math.max(90, Math.min(viewWidth - 90, localX + this.driverPowerSide[seat] * 150));
     const targetX = viewLeft + localTargetX;
-    const targetY = compact
-      ? Math.max(104, Math.min(148, innerHeight * 0.34))
-      : Math.max(innerHeight * 0.38, Math.min(innerHeight * 0.64, riderY + 18));
+    const targetY = portraitMobile
+      ? Math.max(innerHeight * 0.42, Math.min(innerHeight * 0.58, riderY + 10))
+      : compact
+        ? Math.max(104, Math.min(148, innerHeight * 0.34))
+        : Math.max(innerHeight * 0.38, Math.min(innerHeight * 0.64, riderY + 18));
     const blend = 1 - Math.exp(-10 * Math.max(0, dt));
     this.driverAnchorX[seat] += (targetX - this.driverAnchorX[seat]) * blend;
     this.driverAnchorY[seat] += (targetY - this.driverAnchorY[seat]) * blend;

@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const port = Number(process.env.AUDIO_PORT || 5216);
-const chrome = existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined;
+const chrome = process.env.CHROME_PATH || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined);
 const server = spawn(process.execPath, [
   path.join(root, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1',
   '--port', String(port), '--strictPort',

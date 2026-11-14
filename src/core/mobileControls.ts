@@ -23,7 +23,7 @@ const MIN_CALIBRATION_SAMPLES = 6;
 /** iOS WebKit turns two taps inside this window into a page-zoom double tap. */
 const DOUBLE_TAP_WINDOW_MS = 400;
 
-/** Landscape mobile controls with touch steering and opt-in tilt calibration. */
+/** Mobile controls for both orientations, with touch steering and opt-in tilt calibration. */
 export class MobileControls {
   readonly enabled: boolean;
 
@@ -75,11 +75,7 @@ export class MobileControls {
   }
 
   get ready(): boolean {
-    return !this.enabled || this.landscape && this.activation === 'ready';
-  }
-
-  get isLandscape(): boolean {
-    return !this.enabled || this.landscape;
+    return !this.enabled || this.activation === 'ready';
   }
 
   get activitySerial(): number {
@@ -115,14 +111,6 @@ export class MobileControls {
     root.className = 'mobile-controls touch-steer';
     root.dataset.activation = 'idle';
     root.innerHTML = `
-      <div class="mobile-orientation" role="alert" aria-live="assertive">
-        <div class="mobile-rotate-icon" aria-hidden="true">
-          <span class="mobile-rotate-phone"></span><span class="mobile-rotate-arrow">↻</span>
-        </div>
-        <strong>本游戏仅支持横屏</strong>
-        <span class="mobile-orientation-lead">请旋转手机，横屏后开始游戏</span>
-        <small>微信等内置浏览器若无法横屏：点右上角「···」→「在浏览器打开」</small>
-      </div>
       <button class="mobile-start" type="button">开始游戏</button>
       <button class="mobile-mode" type="button" aria-label="当前触控转向，点击切换体感转向">转向 · 触控</button>
       <div class="mobile-tilt-meter" role="img" aria-label="体感转向：向左或向右倾斜手机，标记回中时船直行">
@@ -167,8 +155,8 @@ export class MobileControls {
       this.buttons.set(action, button);
       button.addEventListener('pointerdown', (event) => this.pointerDown(event, action));
       button.addEventListener('pointerup', (event) => this.pointerUp(event));
-      button.addEventListener('pointercancel', (event) => this.pointerUp(event));
-      button.addEventListener('lostpointercapture', (event) => this.pointerUp(event));
+      button.addEventListener('pointercancel', (event) => this.pointerCancel(event));
+      button.addEventListener('lostpointercapture', (event) => this.pointerCancel(event));
       button.addEventListener('contextmenu', (event) => event.preventDefault());
     });
 
@@ -177,7 +165,7 @@ export class MobileControls {
     window.addEventListener('deviceorientation', (event) => this.orientation(event), { passive: true });
     window.addEventListener('orientationchange', () => this.orientationChanged());
     screen.orientation?.addEventListener?.('change', () => this.orientationChanged());
-    window.addEventListener('blur', () => this.releaseAll());
+    window.addEventListener('blur', () => this.reset());
     document.addEventListener('gesturestart', this.suppressPageGesture, { capture: true, passive: false });
     document.addEventListener('gesturechange', this.suppressPageGesture, { capture: true, passive: false });
     // Double-tap zoom never reaches gesturestart/gesturechange; cancelling the
@@ -187,9 +175,9 @@ export class MobileControls {
     // WebViews may reject setPointerCapture, leaving no element-level pointerup
     // when the finger lifts off the button; free the slot at the window edge.
     window.addEventListener('pointerup', this.releasePointerAtWindow);
-    window.addEventListener('pointercancel', this.releasePointerAtWindow);
+    window.addEventListener('pointercancel', (event) => this.pointerCancel(event));
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.releaseAll();
+      if (document.hidden) this.reset();
       else if (this.mode === 'tilt' && this.tiltAuthorized) this.startCalibration();
     });
     window.addEventListener('pointerdown', () => {
@@ -307,7 +295,7 @@ export class MobileControls {
     this.syncStartButton();
   }
 
-  /** Hide game controls behind a full-screen viewer while preserving the portrait blocker. */
+  /** Hide and release game controls behind a full-screen viewer. */
   setOverlayHidden(hidden: boolean): void {
     this.root?.classList.toggle('overlay-hidden', hidden);
     if (hidden) {
@@ -418,6 +406,7 @@ export class MobileControls {
     this.anyPressQueued = false;
     this.goQueued = false;
     this.touchSteer = 0;
+    this.rawTilt = 0;
     this.filteredTilt = 0;
     this.previousTiltActivity = 0;
   }
@@ -472,7 +461,7 @@ export class MobileControls {
   };
 
   private shouldSuppressPageGesture(): boolean {
-    return this.enabled && this.landscape && this.activation === 'ready' &&
+    return this.enabled && this.activation === 'ready' &&
       this.controlPhase !== 'inactive' && !this.root?.classList.contains('overlay-hidden');
   }
 
@@ -628,8 +617,11 @@ export class MobileControls {
 
   private orientationChanged(): void {
     this.landscape = matchMedia('(orientation: landscape)').matches;
-    this.releaseAll();
-    if (this.landscape && this.mode === 'tilt' && this.tiltAuthorized) this.startCalibration();
+    // Controls move on rotation: require fresh holds and drop pending edges.
+    this.reset();
+    this.controlTapAnchorAt = null;
+    this.zoomSuspectTouchId = null;
+    if (this.mode === 'tilt' && this.tiltAuthorized) this.startCalibration();
   }
 
   private pointerDown(event: PointerEvent, action: PointerAction): void {
@@ -654,6 +646,13 @@ export class MobileControls {
   private pointerUp(event: PointerEvent): void {
     this.activePointers.delete(event.pointerId);
     this.syncHeldButtons();
+  }
+
+  private pointerCancel(event: PointerEvent): void {
+    // A cancelled tap is not a flight edge. Normal pointerup deliberately
+    // preserves the edge so a quick tap between fixed steps still works.
+    if (this.activePointers.get(event.pointerId) === 'flight') this.flightQueued = false;
+    this.pointerUp(event);
   }
 
   private syncHeldButtons(): void {

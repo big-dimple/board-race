@@ -560,3 +560,30 @@
   .team-hud-input-glyph { transition: none; animation: none; }
   .team-transition.on { animation: none; }
 }
+
+/* Narrow screens keep the catalog as two readable, full-width choices.
+   Device ownership is unchanged: the existing mobile duo gate still applies. */
+@media (max-width: 900px) and (orientation: portrait) {
+  .team-mode, .team-save {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    justify-content: safe center;
+    padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  .team-mode-head, .team-mode-grid, .team-mode-foot, .team-mode-hint, .team-save-head { width: 100%; max-width: 500px; }
+  .team-mode-title, .team-save-title { font-size: clamp(30px, 9vw, 44px); line-height: 1.1; }
+  .team-mode-copy { font-size: 13px; line-height: 1.5; }
+  .team-mode-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .team-mode-item { min-height: 140px; grid-template-columns: 28px minmax(0,1fr) 24px; padding: 18px 14px; }
+  .team-mode-body { min-width: 0; }
+  .team-mode-body strong { font-size: 28px; }
+  .team-mode-body small { font-size: 12px; }
+  .team-mode-body > span { display: block; font-size: 12px; }
+  .team-mode-foot { font-size: 11px; line-height: 1.5; text-align: left; }
+  .team-mode-hint { box-sizing: border-box; }
+  .team-save-action, .team-text-action { width: 100%; max-width: 500px; min-height: 48px; }
+  .team-transition { overflow-y: auto; padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
+  .team-transition-title { font-size: 36px; }
+  .team-transition-action { min-height: 48px; width: 100%; max-width: 360px; min-width: 0; }
+}

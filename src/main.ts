@@ -284,7 +284,7 @@ if (timeOfDayManager.current === 'night') lighthouse.warmup(stage.renderer);
 stage.scene.add(duoInteractions.object);
 const honors = new HonorLedger(boats.length);
 
-const cameraRig = new CameraRig(stage.camera);
+const cameraRig = new CameraRig(stage.camera, { portraitFraming: MOBILE_DEVICE });
 const teamLeftCamera = new THREE.PerspectiveCamera(stage.camera.fov, 1, stage.camera.near, stage.camera.far);
 const teamRightCamera = new THREE.PerspectiveCamera(stage.camera.fov, 1, stage.camera.near, stage.camera.far);
 // The 50/50 viewport is substantially narrower than independent play. Keep a
@@ -429,7 +429,7 @@ const honorHighlights = new HonorHighlights(
   },
 );
 const highlightRecorder = new HighlightRecorder();
-const highlightDirector = new HighlightDirector();
+const highlightDirector = new HighlightDirector(MOBILE_DEVICE);
 const highlightVideo = new HighlightVideo(
   hudLayer,
   () => highlightDirector.togglePause(),
@@ -1509,10 +1509,10 @@ function startHighlightVideoReplay(): void {
 
   duoInteractions.syncReplayVisuals(highlightReplayMissileStates);
 
-  // The replay is the close-up showcase: render it at the screen's native
-  // density (performance mode normally caps at 1.5–2x CSS) so bullet-time
-  // shots keep their detail. The governor pauses for the override.
-  stage.setPresentationRatioOverride(Math.min(window.devicePixelRatio || 1, 3));
+  // Keep replay detail, but cap phones at 2x: the governor pauses during
+  // this override and an unconstrained 3x phone otherwise allocates over
+  // twice as many pixels and render-target resources. Desktop retains 3x.
+  stage.setPresentationRatioOverride(Math.min(window.devicePixelRatio || 1, MOBILE_DEVICE ? 2 : 3));
   highlightVideo.show(clip);
   highlightReplayActive = true;
   hud.setVisible(false);
@@ -2115,6 +2115,9 @@ function presentHonorHits(hits: readonly HonorHit[]): void {
 
 function showHonorReview(autoEntered = false): void {
   if (honorsSettled) return;
+  // The result wall owns every touch until retry, return or continuation.
+  mobileInput.setOverlayHidden(true);
+  mobileInput.setControlPhase('inactive');
   hud.setVisible(false);
   for (const entry of activeTowers()) entry.setVisible(false);
   mixer.setVisible(false);
@@ -2505,14 +2508,6 @@ function step(dt: number, _t: number, present: boolean): void {
     } else if (gamepadInput.consumeConfirm()) {
       resumeInterruption();
     }
-    localInput.endFrame();
-    return;
-  }
-  if (mobileInput.enabled && !mobileInput.isLandscape) {
-    input.reset();
-    gamepadInput.reset();
-    mobileInput.reset();
-    mobileInput.setControlPhase('inactive');
     localInput.endFrame();
     return;
   }
@@ -3713,7 +3708,7 @@ interface Harness {
   finaleHonorSequenceCase(leaveVisible?: boolean, testAutoContinue?: boolean): Record<string, unknown>;
   finaleAutoFlowCase(): Record<string, unknown>;
   finalContinueRankCase(): Record<string, unknown>;
-  singleHonorCase(): Record<string, unknown>;
+  singleHonorCase(leaveVisible?: boolean): Record<string, unknown>;
   buoyState(): ReturnType<Course['buoyDebugStates']>;
   buoyCase(): Record<string, number | boolean>;
   honorTargetCase(): Record<string, number | string | boolean>;
@@ -5160,8 +5155,9 @@ function runFinalContinueRankCase(): Record<string, unknown> {
 }
 
 /** Exercise the same accolade wall used by a real single-player result. */
-function runSingleHonorCase(): Record<string, unknown> {
+function runSingleHonorCase(leaveVisible = false): Record<string, unknown> {
   const previousMode = appMode;
+  let keepVisible = false;
   try {
     appMode = 'independent';
     resetRace();
@@ -5200,6 +5196,9 @@ function runSingleHonorCase(): Record<string, unknown> {
     loop.advance(1.0);
     document.querySelector<HTMLButtonElement>('.hud-lesson-continue')?.click();
     const summary = lastResultEnvelope?.honors;
+    // Portrait layout tests may inspect and interact with this actual result
+    // wall; existing callers retain the original automatic cleanup.
+    keepVisible = leaveVisible;
     return {
       mode: lastResultEnvelope?.mode ?? '',
       seatCount: lastResultEnvelope?.seats.length ?? 0,
@@ -5219,10 +5218,12 @@ function runSingleHonorCase(): Record<string, unknown> {
       continueVisible: !(document.querySelector<HTMLElement>('.honor-review-continue')?.hidden ?? true),
     };
   } finally {
-    honorHighlights.hide();
-    appMode = previousMode;
-    resetRace();
-    race.setPlayerIds(previousMode === 'duo' ? [0, 1] : [0]);
+    if (!keepVisible) {
+      honorHighlights.hide();
+      appMode = previousMode;
+      resetRace();
+      race.setPlayerIds(previousMode === 'duo' ? [0, 1] : [0]);
+    }
   }
 }
 

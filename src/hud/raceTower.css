@@ -132,3 +132,22 @@
   .race-radio.on:not(.broadcast) { display:none; }
 }
 .race-radio.on.paused { animation-play-state:paused; }
+
+
+/* Keep portrait radio/broadcast content inside the ranking column so the
+   flight card can occupy the adjacent column without covering either. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .race-radio, .race-radio.broadcast {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 0;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 6px;
+    padding: 6px;
+  }
+  .race-radio.broadcast::after { display: none; }
+  .race-radio.broadcast .race-radio-avatar { width: 24px; height: 24px; border-width: 1px; }
+  .race-radio.broadcast .race-radio-copy { min-height: 0; text-align: left; }
+  .race-radio.broadcast .race-radio-meta { margin-bottom: 3px; font-size: 7.5px; }
+  .race-radio.broadcast .race-radio-body { font-size: 10.5px; line-height: 1.3; text-wrap: pretty; }
+}

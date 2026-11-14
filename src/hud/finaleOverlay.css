@@ -94,3 +94,21 @@
   .finale-overlay * { animation: none !important; transition: none !important; }
   .finale-copy { opacity: 1; transform: none; }
 }
+/* The portrait certificate uses document flow for every action, including return. */
+@media (orientation: portrait) and (max-width: 700px) {
+  .finale-overlay { box-sizing: border-box; padding: calc(max(12px, env(safe-area-inset-top)) + 56px) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); overflow-y: auto; touch-action: pan-y; }
+  .finale-copy { box-sizing: border-box; width: 100%; max-width: 430px; margin-top: 0; padding: 0; }
+  .finale-kicker { font-size: 12px; }
+  .finale-title { font-size: clamp(42px, 12vw, 58px); }
+  .finale-place { margin-top: 12px; font-size: 24px; }
+  .finale-time { font-size: 14px; }
+  .finale-easter { gap: 3px; margin-top: 16px; }
+  .finale-easter i { padding: 10px 1px; font-size: 11px; }
+  .finale-actions { grid-template-columns: minmax(0, 1fr); width: 100%; gap: 12px; margin-top: 16px; }
+  .finale-primary { box-sizing: border-box; width: 100%; }
+  .finale-utilities { position: static; width: 100%; }
+  .finale-utilities [data-action='continue'] { min-width: 0; width: 100%; min-height: 44px; }
+}
+@media (orientation: portrait) and (max-width: 700px) {
+  .finale-overlay.on { align-content: safe center; }
+}

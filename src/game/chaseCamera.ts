@@ -82,6 +82,8 @@ export interface CameraRigTuning {
   chaseMinDistance?: number;
   lookAhead?: number;
   fovBias?: number;
+  /** Full-width mobile camera only; split-screen cameras retain their own composition. */
+  portraitFraming?: boolean;
 }
 
 export class CameraRig {
@@ -94,6 +96,7 @@ export class CameraRig {
   private readonly chaseMinDistance: number;
   private readonly lookAhead: number;
   private readonly fovBias: number;
+  private readonly portraitFraming: boolean;
   private activeMode: CameraMode = 'orbit';
   private initialized = false;
 
@@ -146,6 +149,7 @@ export class CameraRig {
     this.chaseMinDistance = tuning.chaseMinDistance ?? CHASE_MIN_DIST;
     this.lookAhead = tuning.lookAhead ?? LOOK_AHEAD;
     this.fovBias = tuning.fovBias ?? 0;
+    this.portraitFraming = tuning.portraitFraming ?? false;
   }
 
   startShowcase(duration = 8): void {
@@ -340,6 +344,11 @@ export class CameraRig {
 
   update(dt: number, boat: IBoat, t: number): void {
     const st = boat.state;
+    // Widen the mobile portrait composition gradually as the viewport narrows.
+    // The distance change preserves a readable boat silhouette without changing
+    // simulation, and the FOV remains bounded to avoid an extreme fisheye.
+    // Dedicated duo rigs opt out, even though their half-views are narrow.
+    const portrait = this.portraitFraming ? clamp((0.95 - this.camera.aspect) / 0.5, 0, 1) : 0;
     const bx = st.position.x;
     const by = st.position.y;
     const bz = st.position.z;
@@ -573,6 +582,13 @@ export class CameraRig {
       rollTarget = isOrbit ? 0 : isDefeat ? -0.22 : RESULTS_DUTCH;
       fovTarget = isDefeat ? BASE_FOV - 8 : BASE_FOV - 3;
     }
+    if (portrait > 0) {
+      // Apply the same bounded framing to chase, countdown and cinematic modes,
+      // so rotation never cuts off the boat during a transition.
+      target.sub(look).multiplyScalar(1 + 0.4 * portrait).add(look);
+      if (this.activeMode === 'chase' || this.activeMode === 'countdown') look.y += 1.2 * portrait;
+      fovTarget = Math.min(96, fovTarget + 14 * portrait);
+    }
     this.roll += (rollTarget - this.roll) * (1 - Math.exp(-ROLL_RATE * dt));
 
     // ---- first frame: settle on target, sweep in from the staged camera ------
@@ -640,7 +656,7 @@ export class CameraRig {
     const fl = this.finalLook;
     fp.lerpVectors(this.blendPos, p, e);
     fl.lerpVectors(this.blendLook, this.look, e);
-    const fov = clamp(this.blendFov + (this.fov - this.blendFov) * e, BASE_FOV - 8, FOV_HARD_MAX);
+    const fov = clamp(this.blendFov + (this.fov - this.blendFov) * e, BASE_FOV - 8, FOV_HARD_MAX + 10 * portrait);
 
     // ---- shake: additive positional noise, applied post-spring -----------------
     this.noiseT += dt;

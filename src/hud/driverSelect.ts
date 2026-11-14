@@ -563,6 +563,32 @@ export class DriverSelect {
       drawDesktopRadar(ctx, this.radar, profile, labels, values, w, h);
       return;
     }
+    if (window.innerHeight > window.innerWidth && window.innerWidth <= 900) {
+      // A narrow portrait column cannot fit opposite diamond-axis labels.
+      // Four aligned rows retain every exact handling value without overlap.
+      ctx.clearRect(0, 0, w, h);
+      const rowHeight = Math.min(48, h / labels.length);
+      const top = Math.max(0, (h - rowHeight * labels.length) / 2);
+      const inset = 5;
+      labels.forEach((label, i) => {
+        const y = top + i * rowHeight;
+        ctx.font = '800 11px system-ui';
+        ctx.textBaseline = 'top';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#f4feff';
+        ctx.fillText(label, inset, y + 3);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = hex(profile.color);
+        ctx.fillText(formatHandling(values[i]), w - inset, y + 3);
+        ctx.fillStyle = 'rgba(244,254,255,.18)';
+        ctx.fillRect(inset, y + 21, w - inset * 2, 5);
+        ctx.fillStyle = hex(profile.color);
+        const amount = Math.max(.15, Math.min(1, .58 + (values[i] - .94) / .12 * .42));
+        ctx.fillRect(inset, y + 21, (w - inset * 2) * amount, 5);
+      });
+      this.radar.dataset.layout = JSON.stringify({ mode: 'portrait-rows', width: w, height: h });
+      return;
+    }
     this.radar.dataset.layout = JSON.stringify({ mode: 'compact' });
     const cx = w * 0.5;
     const cy = h * 0.5 + 7;
