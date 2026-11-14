@@ -66,7 +66,9 @@ export class HighlightDirector {
     const clamped = Math.max(0, Math.min(1, progress));
     this.elapsed = clamped * this.clip.duration;
     this.replayTime = this.clip.startTime + this.elapsed;
-    this.isFinished = clamped >= 1;
+    // A manual seek to the end is not a completed playback. The player can
+    // scrub back, or resume and let the normal update path finish the clip.
+    this.isFinished = false;
   }
 
   get active(): boolean {

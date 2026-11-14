@@ -143,7 +143,7 @@ export class SinglePlayerMissilesSystem {
     state: 'idle' | 'approaching' | 'deflected' | 'hit';
     dismissTimer: number;
   } | null = null;
-  private hudNotice: (msg: string, title: string) => void;
+  private hudNotice: (msg: string, title: string, source?: 'missile-launch' | 'missile-lock') => void;
   private onMissileAudio: (kind: MissileAudioKind, x?: number, z?: number) => void;
   private readonly onBlast: ((x: number, z: number) => void) | null;
   /** Fired once the launch targets the player; drives the first-missile tutor. */
@@ -191,7 +191,7 @@ export class SinglePlayerMissilesSystem {
 
   constructor(
     course: ICourse,
-    hudNotice: (msg: string, title: string) => void,
+    hudNotice: (msg: string, title: string, source?: 'missile-launch' | 'missile-lock') => void,
     onMissileAudio: (kind: MissileAudioKind, x?: number, z?: number) => void,
     onBlast: ((x: number, z: number) => void) | null = null,
     onPlayerTargeted: (() => void) | null = null,
@@ -358,7 +358,7 @@ export class SinglePlayerMissilesSystem {
 
     // Only broadcast player HUD notice if the player is targeted!
     if (m.isPlayer) {
-      this.hudNotice('你暂居第一，灯塔启动赛事领跑挑战；入弯漂移或凌空走位可诱爆飞弹', '赛事领跑挑战 · 飞弹来袭');
+      this.hudNotice('你暂居第一，灯塔启动赛事领跑挑战；入弯漂移或凌空走位可诱爆飞弹', '赛事领跑挑战 · 飞弹来袭', 'missile-launch');
       this.onPlayerTargeted?.();
     }
   }
@@ -397,7 +397,7 @@ export class SinglePlayerMissilesSystem {
       m.locked = true;
       m.tacticalReticle.setVisible(true);
       if (m.isPlayer) {
-        this.hudNotice('大事不妙！入弯漂移 · 浪花诱爆', '飞弹锁定');
+        this.hudNotice('大事不妙！入弯漂移 · 浪花诱爆', '飞弹锁定', 'missile-lock');
         this.onMissileAudio('lock');
       }
     }

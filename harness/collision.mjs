@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const port = Number(process.env.COLLISION_PORT || 5208);
 const useBundledChromium = process.env.PLAYWRIGHT_BUNDLED === '1';
-const chrome = !useBundledChromium && existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined;
+const chrome = useBundledChromium ? undefined : (process.env.CHROME_PATH || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined));
 const server = spawn(process.execPath, [
   path.join(root, 'node_modules/vite/bin/vite.js'),
   '--host', '127.0.0.1',
@@ -48,7 +48,7 @@ try {
       console.error(`[collision console.${message.type()}] ${message.text()}`);
     }
   });
-  console.log(`collision browser: ${chrome ? 'system-chrome' : 'playwright-chromium'}`);
+  console.log(`collision browser: ${chrome ? 'configured-system-browser' : 'playwright-chromium'}`);
   await page.goto(`http://127.0.0.1:${port}/?harness=1&quality=performance`, { waitUntil: 'load', timeout: 60000 });
   await page.waitForFunction(() => window.__harness?.ready, null, { timeout: 120000 });
 

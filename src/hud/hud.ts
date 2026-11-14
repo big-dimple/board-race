@@ -60,6 +60,8 @@ interface ImpactNotice {
   lane?: 'left' | 'center' | 'right';
   /** Route-clear flight number; mobile keeps only the 1/2/3/7 milestones. */
   flight?: number;
+  /** A launch duplicates the PiP's information, unlike later missile notices. */
+  source?: 'missile-launch' | 'missile-lock';
 }
 
 /** One independent impact card: its own DOM, its own timer and its own queue. */
@@ -186,6 +188,7 @@ export class HUD {
   private flightPromptMode: 'hidden' | 'launch' | 'extend' | 'spent' | 'no-charge' = 'hidden';
   private flightPromptDevice: 'keyboard' | 'gamepad' | 'mobile' = 'keyboard';
   private controlDevice: CoachInputDevice = 'keyboard';
+  private readonly portraitTouchMedia = window.matchMedia('(pointer: coarse) and (orientation: portrait)');
   private controlLabels = { steer: 'A / D', drift: 'SHIFT', flight: 'SPACE' };
   private flightPromptHitTimer = 0;
   private flightPromptSpent = false;
@@ -317,6 +320,7 @@ export class HUD {
   private readonly missilePipCue: HTMLDivElement;
   private readonly missileTutorEl: HTMLDivElement;
   private missileTutorRequested = false;
+  private missileTutorShown = false;
 
   // change-detection state (no per-frame DOM string churn)
   private lastSpeed = -1;
@@ -751,14 +755,24 @@ export class HUD {
 
   updateMissilePip(telemetry: SinglePlayerMissileTelemetry): void {
     const pipActive = Boolean(telemetry.active && telemetry.targetedPlayer && telemetry.state !== 'idle');
+    // A launch queued in landscape can become redundant when the phone is
+    // rotated while the player's PiP is active. Free only that duplicate.
+    if (pipActive && this.portraitTouchMedia.matches) this.discardMissileLaunchNotice();
     // The pip owns the top-right corner while it is on: the near-boat power
     // rail and the flight prompt must not stack on top of the launch video.
     this.root.classList.toggle('missile-pip-on', pipActive);
     this.missileTutorEl.classList.toggle('on', pipActive && this.missileTutorRequested);
     if (!pipActive) {
+      // An idle frame can follow the request before the first presentation.
+      // Only consume a request after the tutor was actually shown with a PiP.
+      if (this.missileTutorShown) {
+        this.missileTutorRequested = false;
+        this.missileTutorShown = false;
+      }
       this.missilePipEl.classList.remove('on', 'evade-alert', 'deflected', 'hit');
       return;
     }
+    if (this.missileTutorRequested) this.missileTutorShown = true;
     this.missilePipEl.classList.add('on');
     const status = telemetry.state === 'deflected' ? '已诱爆' : telemetry.state === 'hit' ? '冲击' : telemetry.isEvadeWindow ? '已锁定' : '飞弹升空';
     if (this.missilePipDist.textContent !== status) this.missilePipDist.textContent = status;
@@ -783,6 +797,10 @@ export class HUD {
   }
 
   resetMissilePip(): void {
+    if (this.missileTutorShown) {
+      this.missileTutorRequested = false;
+      this.missileTutorShown = false;
+    }
     this.missilePipEl.classList.remove('on', 'evade-alert', 'deflected', 'hit');
     this.missileTutorEl.classList.remove('on');
     this.root.classList.remove('missile-pip-on');
@@ -1599,7 +1617,10 @@ export class HUD {
   }
 
   /** Short race-direction notice. In split play it belongs to one seat's card slot. */
-  showTransientNotice(detail: string, title = '赛事通报', lane: 'left' | 'center' | 'right' = 'center', kicker = '赛场速递'): void {
+  showTransientNotice(detail: string, title = '赛事通报', lane: 'left' | 'center' | 'right' = 'center', kicker = '赛场速递', source?: 'missile-launch' | 'missile-lock'): void {
+    // This source is emitted only when the solo missile targets the player;
+    // portrait already presents the same launch through its compact PiP.
+    if (source === 'missile-launch' && this.portraitTouchMedia.matches) return;
     this.enqueueImpact({
       kind: 'duo-interaction',
       kicker,
@@ -1609,6 +1630,7 @@ export class HUD {
       duration: 1.45,
       priority: 66,
       lane,
+      source,
     });
   }
 
@@ -2276,6 +2298,21 @@ export class HUD {
   }
 
   /** In split play each seat owns a slot; solo play uses the first one only. */
+  private discardMissileLaunchNotice(): void {
+    for (const slot of this.impactSlots) {
+      for (let i = slot.queue.length - 1; i >= 0; i--) {
+        if (slot.queue[i].source === 'missile-launch') slot.queue.splice(i, 1);
+      }
+      if (slot.active?.source !== 'missile-launch') continue;
+      slot.active = null;
+      slot.timer = 0;
+      slot.priority = -1;
+      slot.cooldown = 0;
+      slot.el.classList.remove('on');
+      slot.el.dataset.source = '';
+    }
+  }
+
   private slotForLane(lane: ImpactNotice['lane']): ImpactSlot {
     if (!this.duoSplit) return this.impactSlots[0];
     return lane === 'right' ? this.impactSlots[1] : this.impactSlots[0];
@@ -2345,6 +2382,8 @@ export class HUD {
       this.mobileLastPopupAt = this.hudTime;
     }
     slot.el.dataset.kind = notice.kind;
+    // This DOM node is pooled: every notice must replace the previous source.
+    slot.el.dataset.source = notice.source ?? '';
     slot.el.dataset.lane = notice.lane ?? 'center';
     slot.el.style.setProperty('--impact', css(notice.color));
     slot.el.style.setProperty('--impact-duration', `${notice.duration}s`);

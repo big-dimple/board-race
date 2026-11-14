@@ -24,6 +24,9 @@ export class HighlightVideo {
   private isVisible = false;
   private clip: HighlightClip | null = null;
   private eqTimer = 0;
+  private isPlaying = false;
+  private progress = 0;
+  private scrub: { pointerId: number; resume: boolean } | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -89,14 +92,14 @@ export class HighlightVideo {
 
         <div class="highlight-scrubber-wrap">
           <span class="highlight-time-display">00:00 / 00:00</span>
-          <div class="highlight-scrubber-track" role="slider" aria-label="回放进度">
+          <div class="highlight-scrubber-track" role="slider" tabindex="0" aria-label="回放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <div class="highlight-scrubber-fill"></div>
             <div class="highlight-scrubber-head"></div>
           </div>
         </div>
 
-        <button class="highlight-btn-continue" type="button" aria-label="跳过回放查看成就墙">
-          <span>查看成就墙 ➔</span>
+        <button class="highlight-btn-continue" type="button" aria-label="跳过回放查看失败回顾">
+          <span>查看失败回顾 ➔</span>
         </button>
       </footer>
     `;
@@ -118,37 +121,88 @@ export class HighlightVideo {
     this.btnPlayEl = this.root.querySelector('.highlight-btn-play')!;
     this.btnRestartEl = this.root.querySelector('.highlight-btn-restart')!;
     this.btnContinueEl = this.root.querySelector('.highlight-btn-continue')!;
+    // Restrict gesture ownership to the timeline. This must be set before a
+    // touch begins so a browser cannot turn a scrub into page panning.
+    this.scrubberTrackEl.style.touchAction = 'none';
 
     this.eqBars = Array.from(this.root.querySelectorAll('.highlight-eq-bar'));
 
     // Events
     this.btnPlayEl.addEventListener('click', () => {
-      const playing = this.onTogglePlay();
-      this.btnPlayEl.textContent = playing ? '❚❚' : '▶';
+      this.finishScrub(false);
+      this.setPlaying(this.onTogglePlay());
     });
     this.btnRestartEl.addEventListener('click', () => {
+      this.finishScrub(false);
       this.onRestart();
-      this.btnPlayEl.textContent = '❚❚';
+      this.setPlaying(true);
     });
     this.btnContinueEl.addEventListener('click', () => {
+      this.finishScrub(false);
       this.onContinue();
     });
 
     this.scrubberTrackEl.addEventListener('click', (e) => {
-      const rect = this.scrubberTrackEl.getBoundingClientRect();
-      const progress = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      this.onSeek(progress);
+      if (this.isVisible) this.seekFromClientX(e.clientX);
+    });
+    this.scrubberTrackEl.addEventListener('pointerdown', (e) => {
+      if (!this.isVisible || this.scrub || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      this.scrub = { pointerId: e.pointerId, resume: this.isPlaying };
+      if (this.isPlaying) this.setPlaying(this.onTogglePlay());
+      try { this.scrubberTrackEl.setPointerCapture(e.pointerId); } catch { /* Window listeners below are the fallback. */ }
+      this.seekFromClientX(e.clientX);
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (this.scrub?.pointerId === e.pointerId) this.seekFromClientX(e.clientX);
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (this.scrub?.pointerId !== e.pointerId) return;
+      this.seekFromClientX(e.clientX);
+      this.finishScrub(true);
+    });
+    window.addEventListener('pointercancel', (e) => {
+      if (this.scrub?.pointerId === e.pointerId) this.finishScrub(true);
+    });
+    this.scrubberTrackEl.addEventListener('lostpointercapture', (e) => {
+      if (this.scrub?.pointerId === e.pointerId) this.finishScrub(true);
+    });
+    window.addEventListener('blur', () => this.finishScrub(true));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.finishScrub(true);
+    });
+    this.scrubberTrackEl.addEventListener('keydown', (e) => {
+      if (!this.isVisible) return;
+      let next: number | null = null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = this.progress + 0.05;
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = this.progress - 0.05;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = 1;
+      if (next !== null) this.seekTo(next);
+      if (next !== null || e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+      }
     });
 
     this.root.addEventListener('keydown', (e) => {
       if (!this.isVisible) return;
       if (e.key === ' ' || e.key === 'Enter') {
+        // Keep native button activation, but do not let the same key queue a
+        // global race skip. The slider handles its own keys above.
+        if (e.target instanceof HTMLElement && e.target.closest('button')) {
+          e.stopPropagation();
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
+        this.finishScrub(false);
         this.onContinue();
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
+        e.stopPropagation();
+        this.finishScrub(false);
         this.onRestart();
+        this.setPlaying(true);
       }
     });
 
@@ -156,11 +210,12 @@ export class HighlightVideo {
   }
 
   show(clip: HighlightClip): void {
+    this.finishScrub(false);
     this.clip = clip;
     this.isVisible = true;
     this.root.classList.add('on');
     this.root.setAttribute('aria-hidden', 'false');
-    this.btnPlayEl.textContent = '❚❚';
+    this.setPlaying(true);
 
     this.stuntRatingEl.textContent = clip.stuntRating;
     this.stuntTitleEl.textContent = clip.stuntTitle;
@@ -202,14 +257,51 @@ export class HighlightVideo {
   }
 
   hide(): void {
+    this.finishScrub(false);
     this.isVisible = false;
     this.clip = null;
+    this.isPlaying = false;
     this.root.classList.remove('on', 'slow-mo');
     this.root.setAttribute('aria-hidden', 'true');
   }
 
   visible(): boolean {
     return this.isVisible;
+  }
+
+  private setPlaying(playing: boolean): void {
+    this.isPlaying = playing;
+    this.btnPlayEl.textContent = playing ? '❚❚' : '▶';
+    this.btnPlayEl.setAttribute('aria-label', playing ? '暂停回放' : '播放回放');
+  }
+
+  private seekFromClientX(clientX: number): void {
+    const rect = this.scrubberTrackEl.getBoundingClientRect();
+    if (rect.width > 0) this.seekTo((clientX - rect.left) / rect.width);
+  }
+
+  private seekTo(progress: number): void {
+    if (!this.clip) return;
+    const clamped = Math.max(0, Math.min(1, progress));
+    // The end is a resting position, not an instruction to close the replay.
+    if (clamped === 1 && this.isPlaying) this.setPlaying(this.onTogglePlay());
+    this.onSeek(clamped);
+    this.updateProgress(clamped * this.clip.duration, this.clip.duration,
+      this.clip.startTime + clamped * this.clip.duration, clamped);
+  }
+
+  private finishScrub(restorePlayback: boolean): void {
+    const scrub = this.scrub;
+    if (!scrub) return;
+    this.scrub = null;
+    try {
+      if (this.scrubberTrackEl.hasPointerCapture(scrub.pointerId)) {
+        this.scrubberTrackEl.releasePointerCapture(scrub.pointerId);
+      }
+    } catch { /* Capture can already be gone after a cancellation. */ }
+    if (restorePlayback && scrub.resume && this.progress < 1 && this.isVisible && !this.isPlaying) {
+      this.setPlaying(this.onTogglePlay());
+    }
   }
 
   private updateProgress(elapsed: number, duration: number, replayTime: number, progress: number): void {
@@ -225,7 +317,10 @@ export class HighlightVideo {
     this.recTimeEl.textContent = `00:${String(replaySec).padStart(2, '0')}.${String(replayMs).padStart(2, '0')}`;
 
     const pct = `${(progress * 100).toFixed(1)}%`;
+    this.progress = progress;
     this.scrubberFillEl.style.width = pct;
     this.scrubberHeadEl.style.left = pct;
+    this.scrubberTrackEl.setAttribute('aria-valuenow', (progress * 100).toFixed(1));
+    this.scrubberTrackEl.setAttribute('aria-valuetext', this.timeDisplayEl.textContent ?? '');
   }
 }

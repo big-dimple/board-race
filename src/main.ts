@@ -124,6 +124,7 @@ import { deriveAbilityHudState } from './core/abilityTelemetry';
 
 const params = new URLSearchParams(location.search);
 const HARNESS = import.meta.env.DEV && params.has('harness');
+let harnessDisablePortraitRoutePreview = false;
 const DESKTOP_DRIVER_STAGE = window.matchMedia('(pointer: fine) and (min-width: 1366px) and (min-height: 768px)');
 const MOBILE_DEVICE = params.has('mobile') || navigator.maxTouchPoints > 0 ||
   window.matchMedia('(pointer: coarse)').matches;
@@ -243,7 +244,7 @@ missileBlasts.warmup(stage.renderer);
 honorTargets.warmup(stage.renderer);
 const singlePlayerMissiles = new SinglePlayerMissilesSystem(
   course,
-  (msg, title) => hud.showTransientNotice(msg, title),
+  (msg, title, source) => hud.showTransientNotice(msg, title, 'center', undefined, source),
   (kind, x, z) => {
     if (kind === 'launch') {
       audio.missileLaunchAlert();
@@ -284,7 +285,11 @@ if (timeOfDayManager.current === 'night') lighthouse.warmup(stage.renderer);
 stage.scene.add(duoInteractions.object);
 const honors = new HonorLedger(boats.length);
 
-const cameraRig = new CameraRig(stage.camera, { portraitFraming: MOBILE_DEVICE });
+const cameraRig = new CameraRig(stage.camera, {
+  portraitFraming: MOBILE_DEVICE,
+  portraitRoutePreview: (boat, out) => !isDuoMode() && race.phase === 'racing' &&
+    !(HARNESS && harnessDisablePortraitRoutePreview) && course.portraitFlightPreview(boat, out),
+});
 const teamLeftCamera = new THREE.PerspectiveCamera(stage.camera.fov, 1, stage.camera.near, stage.camera.far);
 const teamRightCamera = new THREE.PerspectiveCamera(stage.camera.fov, 1, stage.camera.near, stage.camera.far);
 // The 50/50 viewport is substantially narrower than independent play. Keep a
@@ -458,6 +463,13 @@ const input = new Input();
 const localInput = new LocalMultiplayerInput();
 const gamepadInput = new GamepadInput();
 let activeInputDevice: CoachInputDevice = mobileInput.enabled ? 'mobile' : 'keyboard';
+const noteReadyPointerDevice = (event: PointerEvent): void => {
+  if (event.pointerType !== 'touch' && event.pointerType !== 'mouse') return;
+  activeInputDevice = event.pointerType === 'touch' ? 'mobile' : 'keyboard';
+  driverSelect.kickstartGuide.updateDevice(activeInputDevice, activeCoachControls());
+};
+driverSelect.root.addEventListener('pointerdown', noteReadyPointerDevice);
+driverSelect.kickstartGuide.root.addEventListener('pointerdown', noteReadyPointerDevice);
 const haptics = new Haptics(gamepadInput, () => activeInputDevice);
 // Split play gives the right seat its own coordinator so its cues fire on the
 // controller that player is holding, not on the primary seat's device.
@@ -775,14 +787,12 @@ function queueFreshStart(): void {
   driverSelect.setLaunchPending(true);
 }
 
-function requestFreshStart(): void {
-  if (mobileInput.enabled) {
-    mobileInput.requestGo();
-    queueFreshStart();
-  } else {
-    immersive.requestGo();
-    queueFreshStart();
+function requestFreshStart(gesture = true): void {
+  if (gesture) {
+    if (mobileInput.enabled) mobileInput.requestGo();
+    else immersive.requestGo();
   }
+  queueFreshStart();
 }
 
 function toggleDrivingCoach(): void {
@@ -806,7 +816,7 @@ function dismissPcControlPrimer(): void {
 function disableDrivingCoach(): void {
   drivingCoach.disable();
   syncDrivingCoachUi();
-  if (retryLessonActive) resetRace();
+  if (retryLessonActive) completeRetryLesson();
 }
 
 function syncDrivingCoachUi(): void {
@@ -832,6 +842,9 @@ function enterIndependentCompetition(): void {
   for (let i = 0; i < boats.length; i++) boats[i].setPlayerOwned(i === 0);
   activeDuoSelection = null;
   teamExperience.hideAll();
+  // The mode button was just hidden. Transfer focus synchronously so its
+  // native Enter click cannot reopen the directory action and clear the edge.
+  driverSelect.focusStart();
   hud.setVisible(true);
   hud.setDuoControls(false);
   hud.setDuoSplit(false);
@@ -2546,8 +2559,18 @@ function step(dt: number, _t: number, present: boolean): void {
     return;
   }
 
-  if (coachDismissed && pcControlPrimer.active && pcPrimerPresentation) dismissPcControlPrimer();
-  else if (coachDismissed && drivingCoach.progress.status === 'active') disableDrivingCoach();
+  const kickstartOwnsInput = race.phase === 'ready' && driverSelect.kickstartGuide.isOpen();
+  if (!kickstartOwnsInput && coachDismissed && pcControlPrimer.active && pcPrimerPresentation) dismissPcControlPrimer();
+  else if (!kickstartOwnsInput && coachDismissed && drivingCoach.progress.status === 'active') {
+    const wasRetryLesson = retryLessonActive;
+    disableDrivingCoach();
+    // Disabling from the review can open the honor wall or reset to READY.
+    // Do not run a racing presentation/audio step after that transition.
+    if (wasRetryLesson) {
+      localInput.endFrame();
+      return;
+    }
+  }
 
   if (expansionGallery.visible()) {
     mobileInput.consumeAnyPress();
@@ -2664,11 +2687,13 @@ function step(dt: number, _t: number, present: boolean): void {
     const mobileGo = mobileInput.consumeGoRequest();
     const selectLeft = input.consumePress('ArrowLeft') || input.consumePress('KeyA');
     const selectRight = input.consumePress('ArrowRight') || input.consumePress('KeyD');
-    if (!freshStartPending && (selectLeft || gamepadInput.consumeSelectLeft())) driverSelect.move(-1);
-    if (!freshStartPending && (selectRight || gamepadInput.consumeSelectRight())) driverSelect.move(1);
+    const padLeft = gamepadInput.consumeSelectLeft();
+    const padRight = gamepadInput.consumeSelectRight();
+    if (!kickstartOwnsInput && !freshStartPending && (selectLeft || padLeft)) driverSelect.move(-1);
+    if (!kickstartOwnsInput && !freshStartPending && (selectRight || padRight)) driverSelect.move(1);
     mobileInput.consumeAnyPress();
     mobileInput.setControlPhase('inactive');
-    driverSelect.updateControllerStatus(gamepadInput.status());
+    driverSelect.updateControllerStatus(gamepadInput.status(), activeInputDevice, activeCoachControls());
     driverSelect.setCoachStatus(drivingCoach.progress.status);
     if (!frozenDesktopReady) updateRaceCamera(dt, presentationTime, primaryBoat());
     applyHarnessCameraOverride();
@@ -2684,7 +2709,12 @@ function step(dt: number, _t: number, present: boolean): void {
     hud.update(dt, race, boats[0], boats);
     pipeline.update(dt, worldTime, boats[0].state, 'ready');
     audio.update(dt);
-    if (enterPressed || spaceConfirmPressed || mobileGo || gamepadConfirm) queueFreshStart();
+    if (kickstartOwnsInput) {
+      if (padLeft || padRight) driverSelect.kickstartGuide.scroll(padRight ? 1 : -1);
+      if (gamepadConfirm || coachDismissed) driverSelect.kickstartGuide.confirm();
+    } else if (!freshStartPending && (enterPressed || spaceConfirmPressed || mobileGo || gamepadConfirm)) {
+      if (!driverSelect.showKickstartIfNew(requestFreshStart)) queueFreshStart();
+    }
     if (freshStartPending && openingShowcase.finished && immersive.goStartReady()) startFreshCountdown();
     localInput.endFrame();
     return;
@@ -3674,6 +3704,7 @@ window.addEventListener('keydown', (event) => {
   // still consumes the edge and starts the countdown on its normal schedule.
   if (appMode === 'independent' && race.phase === 'ready' && !freshStartPending &&
       (event.code === 'Enter' || event.code === 'Space') && !event.repeat) {
+    activeInputDevice = 'keyboard';
     immersive.requestGo();
   }
 });
@@ -3685,6 +3716,13 @@ window.addEventListener('keydown', (event) => {
 interface Harness {
   ready: boolean;
   scenario(name: string): void;
+  turnViewState(): Record<string, unknown>;
+  setPortraitPreview(enabled: boolean): void;
+  setTurnApproach(lateral: number, throttle?: number): void;
+  setTurnQualified(): void;
+  turnForceFailureInput(): void;
+  turnLaunch(): void;
+  turnUseTouch(): void;
   advance(seconds: number): void;
   render(): void;
   tapFlight(): void;
@@ -3742,6 +3780,8 @@ interface Harness {
 }
 
 let harnessUsePlayerInput = false;
+let harnessTurnApproachLateral = 0;
+let harnessTurnApproachThrottle: number | undefined;
 let harnessForceAirBrake = false;
 let harnessSuppressAirborneFlightTrigger = false;
 let harnessKeepFlightMissRunning = false;
@@ -3946,6 +3986,38 @@ function beginHarnessRouteFlight(routeCursor = 0, initialCharges = 1): void {
   boats[0].state.flightCharges = Math.max(1, Math.min(MAX_FLIGHT_CHARGES, Math.round(initialCharges)));
   setHarnessInput(null);
   advanceUntil(() => boats[0].state.flightPhase !== 'surface', 15);
+}
+
+/** Stage a real driven approach, then leave the flight edge to the harness. */
+function prepareHarnessTurnApproach(routeCursor: number): void {
+  const route = course.flightRoutes[routeCursor];
+  course.resetFlightChallenge();
+  placePack(route.entryU - 0.045);
+  placeHarnessBoat(0, route.entryU - 0.045, harnessTurnApproachLateral);
+  // Keep competitors on the same real course but behind this focused approach;
+  // they must not knock the test pilot into a pillar during a camera check.
+  for (let i = 1; i < boats.length; i++) placeHarnessBoat(i, route.entryU - 0.15 - i * 0.005);
+  for (const boat of boats) {
+    boat.state.flightsCleared = routeCursor;
+    boat.state.flightRouteCursor = routeCursor;
+    boat.state.flightRouteIndex = -1;
+    boat.state.flightRouteState = 'idle';
+  }
+  boats[0].state.flightCharges = 2;
+  harnessRoutePilotIndex = routeCursor;
+  harnessBoatInputOverrides[0] = { flightTrigger: false, ...(harnessTurnApproachThrottle === undefined
+    ? {} : { throttle: harnessTurnApproachThrottle }) };
+  setHarnessInput(null);
+  let elapsed = 0;
+  while (elapsed < 20 && race.phase === 'racing') {
+    course.sample(boats[0].state.position, harnessPilotSample, 'surface');
+    if (harnessPilotSample.u >= route.entryU - 0.006) break;
+    loop.advance(1 / 60);
+    elapsed += 1 / 60;
+  }
+  if (race.phase !== 'racing' || harnessPilotSample.u < route.entryU - 0.006) {
+    throw new Error(`portrait turn ${routeCursor + 1} approach failed at u=${harnessPilotSample.u}`);
+  }
 }
 
 function placeHarnessBoat(id: number, u: number, lateral = 0): void {
@@ -6047,6 +6119,12 @@ function scenario(name: string): void {
       setHarnessInput({ throttle: 0 });
       loop.advance(0.05);
       break;
+    case "portrait-turn-1":
+    case "portrait-turn-4":
+    case "portrait-turn-5":
+      advanceUntil(() => race.phase === "racing", 8);
+      prepareHarnessTurnApproach(name === "portrait-turn-1" ? 0 : name === "portrait-turn-4" ? 3 : 4);
+      break;
     case "flight-extension-spool":
       advanceUntil(() => race.phase === "racing", 8);
       beginHarnessRouteFlight(2, 2);
@@ -6838,6 +6916,71 @@ if (HARNESS) {
   const harness: Harness = {
     ready: true,
     scenario,
+    setPortraitPreview: (enabled) => { harnessDisablePortraitRoutePreview = !enabled; },
+    setTurnApproach: (lateral, throttle) => {
+      harnessTurnApproachLateral = Math.max(-8, Math.min(8, lateral));
+      harnessTurnApproachThrottle = throttle === undefined ? undefined : Math.max(0.4, Math.min(1, throttle));
+    },
+    setTurnQualified: () => {
+      boats[0].state.flightsCleared = course.flightRoutes.length;
+      boats[0].state.flightRouteCursor = course.flightRoutes.length;
+      course.armFinalStation();
+    },
+    turnForceFailureInput: () => {
+      harnessKeepFlightMissRunning = true;
+      harnessBoatInputOverrides[0] = { steer: 1, airBrake: true, flightTrigger: false };
+    },
+    turnLaunch: () => {
+      harnessBoatInputOverrides[0] = null;
+      tapHarnessFlight(1);
+      setHarnessInput(null);
+      if (harnessTurnApproachThrottle !== undefined) {
+        harnessBoatInputOverrides[0] = { throttle: harnessTurnApproachThrottle };
+      }
+    },
+    turnUseTouch: () => {
+      harnessBoatInputOverrides[0] = null;
+      setHarnessInput(null);
+      harnessUsePlayerInput = true;
+    },
+    turnViewState: () => {
+      const state = boats[0].state;
+      const index = Math.max(0, state.flightRouteIndex >= 0 ? state.flightRouteIndex : state.flightRouteCursor % course.flightRoutes.length);
+      const route = course.flightRoutes[index];
+      course.sample(state.position, harnessPilotSample, state.flightRouteState === 'active' ? route.id : 'surface');
+      const u = harnessPilotSample.u;
+      stage.camera.updateMatrixWorld();
+      const point = new THREE.Vector3();
+      const samples = [15, 30, 50, 70].map((ahead) => {
+        const sampleU = Math.min(route.gateUs[0], Math.max(route.entryU, u) + ahead / course.length);
+        course.routePointAt(route.id, sampleU, point);
+        const world = point.clone();
+        point.project(stage.camera);
+        return { ahead, u: sampleU, world: world.toArray(), x: point.x, y: point.y, z: point.z };
+      });
+      const boatBounds = { left: Infinity, right: -Infinity, top: -Infinity, bottom: Infinity };
+      const fx = Math.sin(state.heading), fz = Math.cos(state.heading);
+      for (const side of [-2.3, 2.3]) for (const along of [-4, 4]) for (const up of [0, 2.5]) {
+        point.set(state.position.x + fz * side + fx * along, state.position.y + up,
+          state.position.z - fx * side + fz * along).project(stage.camera);
+        boatBounds.left = Math.min(boatBounds.left, point.x);
+        boatBounds.right = Math.max(boatBounds.right, point.x);
+        boatBounds.top = Math.max(boatBounds.top, point.y);
+        boatBounds.bottom = Math.min(boatBounds.bottom, point.y);
+      }
+      const hasPreviewPoint = course.portraitFlightPreview(boats[0], point);
+      const previewBearing = hasPreviewPoint ? Math.atan2(
+        (point.x - state.position.x) * fz - (point.z - state.position.z) * fx,
+        (point.x - state.position.x) * fx + (point.z - state.position.z) * fz,
+      ) : null;
+      const otherOwnerPreview = course.portraitFlightPreview(boats[1], point);
+      return { index, u, flightPhase: state.flightPhase, routeState: state.flightRouteState,
+        speed: state.speed, heading: state.heading, time: worldTime, guidance: course.guidanceStatus(),
+        flightCharges: state.flightCharges, flightsCleared: state.flightsCleared,
+        input: { ...harnessLastBoatInputs[0] }, previewBearing, otherOwnerPreview,
+        boat: state.position.toArray(), boatBounds, camera: stage.camera.position.toArray(), fov: stage.camera.fov,
+        preview: cameraRig.portraitPreviewStatus(), samples };
+    },
     advance: (seconds) => loop.advance(seconds),
     render: () => render(),
     tapFlight: tapHarnessFlight,

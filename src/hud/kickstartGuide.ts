@@ -1,108 +1,112 @@
 import './kickstartGuide.css';
 
 export type KickstartDevice = 'keyboard' | 'gamepad' | 'mobile';
+type ControlLabels = { steer: string; drift: string; flight: string };
 
 const STORAGE_KEY = 'board_race_kickstart_seen_v1';
 
 export class KickstartGuide {
   readonly root: HTMLDivElement;
   private readonly startButton: HTMLButtonElement;
+  private readonly skipButton: HTMLButtonElement;
+  private readonly cards: HTMLOListElement;
+  private readonly scrollHint: HTMLDivElement;
   private readonly steerKey: HTMLDivElement;
   private readonly driftKey: HTMLDivElement;
   private readonly flightKey: HTMLDivElement;
-  private onConfirmCb: (() => void) | null = null;
+  private onConfirmCb: ((gesture: boolean) => void) | null = null;
+  private returnFocus: HTMLElement | null = null;
   private currentDevice: KickstartDevice = 'keyboard';
 
-  constructor(parent: HTMLElement = document.body) {
+  constructor(parent: HTMLElement = document.body, private readonly onVisibilityChange: (open: boolean) => void = () => {}) {
     this.root = document.createElement('div');
     this.root.className = 'kickstart-guide';
+    this.root.id = 'kickstart-guide';
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-modal', 'true');
-    this.root.setAttribute('aria-label', '3步极速上手指南');
+    this.root.setAttribute('aria-labelledby', 'kickstart-guide-title');
 
     this.root.innerHTML = `
       <div class="kickstart-guide-inner">
         <div class="kickstart-guide-top">
-          <span class="kickstart-guide-kicker">3-STEP PILOT FLIGHT CYCLE // 三步极速飞驰法</span>
-          <h2 class="kickstart-guide-title">极速飞驰 · 3 步核心法</h2>
+          <h2 id="kickstart-guide-title" class="kickstart-guide-title">三步上手</h2>
+          <button type="button" class="kickstart-guide-skip" aria-label="跳过指南并开始比赛">跳过</button>
         </div>
 
-        <div class="kickstart-guide-cards">
-          <!-- Step 1 Card -->
-          <div class="kickstart-card kickstart-card-1">
-            <div class="kickstart-card-glow"></div>
-            <div class="kickstart-step-pill">
-              <span class="kickstart-step-num">STEP 01</span>
-              <span class="kickstart-step-tag">水面巡航</span>
+        <ol class="kickstart-guide-cards" tabindex="0" aria-label="驾驶步骤，可滚动查看">
+          <li class="kickstart-card kickstart-card-1">
+            <span class="kickstart-step-num" aria-hidden="true">1</span>
+            <div class="kickstart-card-body">
+              <div class="kickstart-card-head">
+                <h3 class="kickstart-card-title">转向</h3>
+                <div class="kickstart-key-badge kickstart-key-steer">A / D 或 ← / →</div>
+              </div>
+              <p class="kickstart-card-copy">船会自动前进，只需控制方向。</p>
             </div>
-            <div class="kickstart-card-icon">🌊</div>
-            <h3 class="kickstart-card-title">全自动巡航 · 转向切弯</h3>
-            <div class="kickstart-key-badge kickstart-key-steer">A / D · ← / →</div>
-            <p class="kickstart-card-copy">快艇自动全速前进无需油门，专心微调方向切准弯心走位。</p>
-          </div>
-
-          <!-- Arrow Link 1 -->
-          <div class="kickstart-flow-arrow" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="28" height="28"><path fill="currentColor" d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></svg>
-          </div>
-
-          <!-- Step 2 Card -->
-          <div class="kickstart-card kickstart-card-2">
-            <div class="kickstart-card-glow"></div>
-            <div class="kickstart-step-pill">
-              <span class="kickstart-step-num">STEP 02</span>
-              <span class="kickstart-step-tag">内切存电</span>
+          </li>
+          <li class="kickstart-card kickstart-card-2">
+            <span class="kickstart-step-num" aria-hidden="true">2</span>
+            <div class="kickstart-card-body">
+              <div class="kickstart-card-head">
+                <h3 class="kickstart-card-title">漂移蓄能</h3>
+                <div class="kickstart-key-badge kickstart-key-drift">按住 SHIFT</div>
+              </div>
+              <p class="kickstart-card-copy">入弯时按住漂移，船边蓄力条到黄线后松开，存入 1 格飞行能量。</p>
             </div>
-            <div class="kickstart-card-icon">⚡</div>
-            <h3 class="kickstart-card-title">入弯漂移 · 蓄满存电</h3>
-            <div class="kickstart-key-badge kickstart-key-drift">按住 SHIFT 漂移</div>
-            <p class="kickstart-card-copy">进弯长按内切咬弯心，蓄满黄线松手存入【飞行电池 ◇】。</p>
-          </div>
-
-          <!-- Arrow Link 2 -->
-          <div class="kickstart-flow-arrow" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="28" height="28"><path fill="currentColor" d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></svg>
-          </div>
-
-          <!-- Step 3 Card -->
-          <div class="kickstart-card kickstart-card-3">
-            <div class="kickstart-card-glow"></div>
-            <div class="kickstart-step-pill">
-              <span class="kickstart-step-num">STEP 03</span>
-              <span class="kickstart-step-tag">破空入轨</span>
+          </li>
+          <li class="kickstart-card kickstart-card-3">
+            <span class="kickstart-step-num" aria-hidden="true">3</span>
+            <div class="kickstart-card-body">
+              <div class="kickstart-card-head">
+                <h3 class="kickstart-card-title">起飞过门</h3>
+                <div class="kickstart-key-badge kickstart-key-flight">按 SPACE</div>
+              </div>
+              <p class="kickstart-card-copy">看到白雾就提前起飞，沿航道穿过门，之后会自动降落。</p>
             </div>
-            <div class="kickstart-card-icon">🚀</div>
-            <h3 class="kickstart-card-title">见雾提早 · 破空起飞</h3>
-            <div class="kickstart-key-badge kickstart-key-flight">按 SPACE 提前起飞</div>
-            <p class="kickstart-card-copy">消耗电池提前起跳对准天门！穿过天门自动俯冲降落完成循环。</p>
-          </div>
-        </div>
+          </li>
+        </ol>
+        <div class="kickstart-guide-scroll-hint" aria-hidden="true" hidden>↓ 继续向下查看</div>
 
         <div class="kickstart-guide-footer">
-          <button type="button" class="kickstart-guide-start">
-            <span class="start-text">懂了 · 签约出发</span>
-            <span class="start-sub">ENTER RACE</span>
-          </button>
+          <button type="button" class="kickstart-guide-start">开始比赛</button>
         </div>
       </div>
     `;
 
     this.startButton = this.root.querySelector('.kickstart-guide-start') as HTMLButtonElement;
+    this.skipButton = this.root.querySelector('.kickstart-guide-skip') as HTMLButtonElement;
+    this.cards = this.root.querySelector('.kickstart-guide-cards') as HTMLOListElement;
+    this.scrollHint = this.root.querySelector('.kickstart-guide-scroll-hint') as HTMLDivElement;
     this.steerKey = this.root.querySelector('.kickstart-key-steer') as HTMLDivElement;
     this.driftKey = this.root.querySelector('.kickstart-key-drift') as HTMLDivElement;
     this.flightKey = this.root.querySelector('.kickstart-key-flight') as HTMLDivElement;
 
-    this.startButton.addEventListener('click', () => this.confirm());
-    this.root.addEventListener('click', (e) => {
-      if (e.target === this.root) this.confirm();
-    });
-
+    this.startButton.addEventListener('click', () => this.confirm(true));
+    this.skipButton.addEventListener('click', () => this.confirm(true));
+    this.cards.addEventListener('scroll', () => this.updateScrollHint(), { passive: true });
+    new ResizeObserver(() => this.updateScrollHint()).observe(this.cards);
     window.addEventListener('keydown', (e) => {
       if (!this.isOpen()) return;
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
+      if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        this.confirm();
+        this.confirm(true);
+      } else if (e.key === 'Tab') {
+        // Keep keyboard focus in the modal, including its scrollable content.
+        const items: HTMLElement[] = [this.skipButton, this.cards, this.startButton].filter((item) => !item.hidden);
+        const current = items.indexOf(document.activeElement as HTMLElement);
+        const next = e.shiftKey ? (current <= 0 ? items.length - 1 : current - 1) : (current + 1) % items.length;
+        e.preventDefault();
+        items[next].focus({ preventScroll: true });
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        // A held key must not activate the newly focused button a second time.
+        // Fresh presses still use native button activation or Space scrolling.
+        if (e.key === 'Enter' && e.repeat) e.preventDefault();
+        e.stopPropagation();
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.scroll(e.key === 'ArrowDown' ? 1 : -1);
       }
     }, true);
 
@@ -129,38 +133,59 @@ export class KickstartGuide {
     }
   }
 
-  updateDevice(device: KickstartDevice): void {
+  updateDevice(device: KickstartDevice, controls?: ControlLabels): void {
+    const changed = this.currentDevice !== device;
     this.currentDevice = device;
+    if (changed) this.updateScrollHint();
     if (device === 'gamepad') {
-      this.steerKey.textContent = '左摇杆 转向';
-      this.driftKey.textContent = '按住 X 漂移';
-      this.flightKey.textContent = '按 A 提前起飞';
+      this.steerKey.textContent = controls?.steer ?? '左摇杆 / D-PAD';
+      this.driftKey.textContent = `按住 ${controls?.drift ?? 'X / LB / RB'}`;
+      this.flightKey.textContent = `按 ${controls?.flight ?? 'A'}`;
     } else if (device === 'mobile') {
-      this.steerKey.textContent = '左手 左右转向';
-      this.driftKey.textContent = '右手 按住【漂】';
-      this.flightKey.textContent = '右手 点按【飞】提前起飞';
+      this.steerKey.textContent = controls?.steer && controls.steer !== '左侧方向区' ? controls.steer : '左手按方向键';
+      this.driftKey.textContent = '右手按住「漂」';
+      this.flightKey.textContent = '右手点「飞」';
     } else {
-      this.steerKey.textContent = 'A / D · ← / →';
-      this.driftKey.textContent = '按住 SHIFT 漂移';
-      this.flightKey.textContent = '按 SPACE 提前起飞';
+      this.steerKey.textContent = 'A / D 或 ← / →';
+      this.driftKey.textContent = '按住 SHIFT';
+      this.flightKey.textContent = '按 SPACE';
     }
   }
 
-  show(onConfirm?: () => void): void {
+  show(onConfirm?: (gesture: boolean) => void): void {
+    if (this.isOpen()) return;
+    this.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.onConfirmCb = onConfirm ?? null;
+    this.skipButton.hidden = !onConfirm;
+    this.startButton.textContent = onConfirm ? '开始比赛' : '关闭';
+    this.cards.scrollTop = 0;
     this.root.classList.add('on');
-    this.startButton.focus();
+    this.onVisibilityChange(true);
+    this.startButton.focus({ preventScroll: true });
+    requestAnimationFrame(() => this.updateScrollHint());
   }
 
   hide(): void {
     this.root.classList.remove('on');
+    this.onVisibilityChange(false);
+    this.returnFocus?.focus({ preventScroll: true });
+    this.returnFocus = null;
   }
 
-  private confirm(): void {
+  confirm(gesture = false): void {
     this.markSeen();
     this.hide();
     const cb = this.onConfirmCb;
     this.onConfirmCb = null;
-    if (cb) cb();
+    if (cb) cb(gesture);
+  }
+
+  private updateScrollHint(): void {
+    this.scrollHint.hidden = !this.isOpen() || this.cards.scrollHeight - this.cards.clientHeight - this.cards.scrollTop <= 1;
+    this.scrollHint.textContent = this.currentDevice === 'gamepad' ? '方向键左右查看更多' : '↓ 继续向下查看';
+  }
+
+  scroll(direction: -1 | 1): void {
+    this.cards.scrollBy({ top: direction * this.cards.clientHeight * .75 });
   }
 }

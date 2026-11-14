@@ -448,15 +448,26 @@
 /* Portrait is a dedicated thumb layout, not a scaled landscape control bar.
    Hit boxes (not just their visible circles) remain in separate screen halves. */
 @media (orientation: portrait) {
+  :root {
+    /* Shared with the HUD so its power rail can clear the whole flight hitbox. */
+    --portrait-action-height: 180px;
+    --portrait-control-lift: clamp(40px, 7vh, 60px);
+    --portrait-control-bottom: calc(max(14px, env(safe-area-inset-bottom) + 10px) + var(--portrait-control-lift));
+  }
+  /* Modern mobile browsers expose the visible height as browser chrome opens
+     or closes. Keep vh as the fallback where dvh is not supported. */
+  @supports (height: 1dvh) {
+    :root { --portrait-control-lift: clamp(40px, 7dvh, 60px); }
+  }
   .mobile-controls {
-    --control-h: 180px;
+    --control-h: var(--portrait-action-height);
     --control-w: 96px;
     --steer-w: min(168px, calc(50vw - 20px));
     --steer-right-face-inset: 0px;
   }
   .mobile-steer-zones {
     left: max(10px, calc(env(safe-area-inset-left) + 8px));
-    bottom: max(14px, calc(env(safe-area-inset-bottom) + 10px));
+    bottom: var(--portrait-control-bottom);
     height: 96px;
     gap: 4px;
   }
@@ -468,7 +479,7 @@
   }
   .mobile-action-zones {
     right: max(10px, calc(env(safe-area-inset-right) + 8px));
-    bottom: max(14px, calc(env(safe-area-inset-bottom) + 10px));
+    bottom: var(--portrait-control-bottom);
   }
   .mobile-action-zones [data-mobile-action='flight'] {
     left: auto;

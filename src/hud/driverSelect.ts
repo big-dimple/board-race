@@ -1,6 +1,6 @@
 import type { DriverProfile } from '../game/racers';
 import { DRIVER_PROFILES, driverProfile } from '../game/racers';
-import { KickstartGuide } from './kickstartGuide';
+import { KickstartGuide, type KickstartDevice } from './kickstartGuide';
 import './driverSelect.css';
 
 export class DriverSelect {
@@ -54,7 +54,7 @@ export class DriverSelect {
     parent: HTMLElement,
     initialId: string,
     private readonly onSelect: (profile: DriverProfile, index: number, direction: -1 | 1) => void,
-    onStart: () => void,
+    onStart: (gesture: boolean) => void,
     private readonly onFirstInteraction?: () => void,
     private readonly onCoachToggle: () => void = () => {},
     private readonly onFullscreenRequest: () => void = () => {},
@@ -206,12 +206,15 @@ export class DriverSelect {
     carousel.addEventListener('pointercancel', () => { this.carouselPointerId = null; });
 
     const footer = element('div', 'driver-select-footer', this.root);
-    this.kickstartGuide = new KickstartGuide(document.body);
     this.coachButton = element('button', 'driver-coach-button', footer);
+    this.kickstartGuide = new KickstartGuide(document.body, (open) => {
+      this.coachButton.setAttribute('aria-expanded', String(open));
+    });
     this.coachButton.type = 'button';
-    this.coachButton.title = '3步极速上手指南';
-    this.coachButton.setAttribute('aria-label', '打开3步极速上手指南');
+    this.coachButton.title = '新手指南';
+    this.coachButton.setAttribute('aria-label', '打开新手指南');
     this.coachButton.setAttribute('aria-expanded', 'false');
+    this.coachButton.setAttribute('aria-controls', 'kickstart-guide');
     this.coachButton.textContent = '?';
     this.coachButton.addEventListener('click', () => {
       this.kickstartGuide.show();
@@ -219,15 +222,7 @@ export class DriverSelect {
     this.startButton = element('button', 'driver-select-go', footer, 'GO · 签约出发');
     this.startButton.type = 'button';
     this.startButton.addEventListener('click', () => {
-      const isHarness = typeof window !== 'undefined' && (
-        window.location.search.includes('harness=1') ||
-        Boolean((window as unknown as { __harness?: unknown }).__harness)
-      );
-      if (!isHarness && !this.kickstartGuide.hasSeen()) {
-        this.kickstartGuide.show(onStart);
-      } else {
-        onStart();
-      }
+      if (!this.showKickstartIfNew(onStart)) onStart(true);
     });
     this.controllerStatus = element('div', 'driver-controller-status', footer);
     this.controllerStatus.setAttribute('role', 'status');
@@ -285,9 +280,18 @@ export class DriverSelect {
     if (toggle) toggle.textContent = enabled ? '关闭逐步标注' : '开启逐步标注';
   }
 
-  updateControllerStatus(status: Record<string, number | string | boolean>): void {
+  showKickstartIfNew(onConfirm: (gesture: boolean) => void): boolean {
+    const isHarness = window.location.search.includes('harness=1') ||
+      Boolean((window as unknown as { __harness?: unknown }).__harness);
+    if (isHarness || this.kickstartGuide.hasSeen()) return false;
+    this.kickstartGuide.show(onConfirm);
+    return true;
+  }
+
+  updateControllerStatus(status: Record<string, number | string | boolean>, device: KickstartDevice,
+    controls: { steer: string; drift: string; flight: string }): void {
     const connected = status.connected === true;
-    this.kickstartGuide.updateDevice(connected ? 'gamepad' : ('ontouchstart' in window || navigator.maxTouchPoints > 0) ? 'mobile' : 'keyboard');
+    this.kickstartGuide.updateDevice(device, controls);
     this.controllerStatus.classList.toggle('on', connected);
     this.controllerStatus.classList.toggle('calibrating', Boolean(status.calibrationStep));
     if (!connected) {
@@ -318,6 +322,10 @@ export class DriverSelect {
 
   get selectedId(): string {
     return this.selectedProfile.id;
+  }
+
+  focusStart(): void {
+    this.startButton.focus({ preventScroll: true });
   }
 
   setFullscreenAvailable(available: boolean): void {

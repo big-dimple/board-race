@@ -49,6 +49,76 @@ async function target(page, selector, insets = { top: 0, right: 0, bottom: 0, le
   `${selector} outside safe viewport: ${JSON.stringify({ b, v, insets })}`);
   return b;
 }
+// Verify the actual hit areas, not only the visible circles: the bottom row
+// must clear both the phone edge and its safe inset, without riding too high.
+async function portraitControls(page, insets = { top: 0, right: 0, bottom: 0, left: 0 }) {
+  const bounds = {};
+  for (const name of ['left', 'right', 'drift', 'flight']) bounds[name] = await target(page, action(name), insets);
+  for (const [i, a] of Object.keys(bounds).entries()) for (const b of Object.keys(bounds).slice(i + 1)) {
+    assert.equal(overlaps(bounds[a], bounds[b]), false, `${a}/${b} hitboxes overlap`);
+  }
+  const height = page.viewportSize().height;
+  for (const name of ['left', 'right', 'drift']) {
+    const clearance = height - insets.bottom - bounds[name].bottom;
+    assert.ok(clearance >= 50 && clearance <= 110,
+      `${name} clearance from safe bottom must be 50–110px: ${clearance}`);
+  }
+  const stackOffset = bounds.drift.bottom - bounds.flight.bottom;
+  assert.ok(stackOffset >= 88 && stackOffset <= 104,
+    `flight must remain above drift with a clear thumb target: ${stackOffset}`);
+  return bounds;
+}
+async function gritChecks(page, insets, shot) {
+  await page.evaluate(() => {
+    const el = document.querySelector('.hud-grit');
+    el.classList.remove('on', 'settled'); void el.offsetWidth; el.classList.add('on');
+  });
+  const frames = [];
+  for (const time of [0, 120, 240, 300, 400, 500, 600, 700, 800, 900, 1000, 1200, 1400, 1700, 2400, 2800]) {
+    await page.evaluate(async (ms) => {
+      for (const animation of document.querySelector('.hud-grit').getAnimations({ subtree: true })) {
+        animation.pause(); animation.currentTime = ms;
+      }
+      await new Promise(requestAnimationFrame);
+    }, time);
+    const state = await page.evaluate(() => {
+      const rect = (el) => {
+        const r = el.getBoundingClientRect(); const style = getComputedStyle(el);
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+          opacity: Number(style.opacity), visibility: style.visibility, text: el.textContent.trim() };
+      };
+      return { card: rect(document.querySelector('.hud-grit-card')),
+        text: [...document.querySelectorAll('.hud-grit-kicker-main, .hud-grit-kicker-sub, .hud-grit-char, .hud-grit-seal')].map(rect) };
+    });
+    const buttons = await portraitControls(page, insets);
+    for (const [name, button] of Object.entries(buttons)) {
+      assert.equal(overlaps(state.card, button), false, `grit card overlaps ${name} at ${time}ms`);
+      for (const text of state.text.filter((value) => value.opacity > 0.01 && value.visibility !== 'hidden')) {
+        assert.equal(overlaps(text, button), false, `grit text overlaps ${name} at ${time}ms: ${JSON.stringify(text)}`);
+      }
+    }
+    const viewport = page.viewportSize();
+    for (const text of state.text.filter((value) => value.opacity > 0.01 && value.visibility !== 'hidden')) {
+      assert.ok(text.left >= insets.left - 1 && text.right <= viewport.width - insets.right + 1 &&
+        text.top >= insets.top - 1 && text.bottom <= viewport.height - insets.bottom + 1,
+      `grit text exceeds safe viewport at ${time}ms: ${JSON.stringify(text)}`);
+    }
+    frames.push({ time, ...state });
+    if ([500, 900, 1700].includes(time)) await shot(`grit-${insets.bottom ? 'safe-' : ''}${time}ms`);
+  }
+  assert.deepEqual(frames.at(-1).text.map((value) => value.text), ['撞柱', '大难不死', '身', '残', '志', '坚', '命硬']);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => {
+    const el = document.querySelector('.hud-grit'); el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+  });
+  const names = await page.locator('.hud-grit, .hud-grit-card, .hud-grit-char, .hud-grit-seal')
+    .evaluateAll((nodes) => nodes.map((el) => getComputedStyle(el).animationName));
+  assert.ok(names.every((name) => name === 'none'), `grit ignores reduced motion: ${names}`);
+  await shot(`grit-${insets.bottom ? 'safe-' : ''}reduced-motion`);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => document.querySelector('.hud-grit').classList.remove('on', 'settled'));
+  return frames;
+}
 async function renderEvidence(page) {
   const data = await page.evaluate(() => {
     window.__harness.render();
@@ -106,11 +176,7 @@ async function touchChecks(page, cdp) {
     window.__harness.advance(0.1);
     return window.__portraitInputProbe;
   });
-  const bounds = {};
-  for (const name of ['left', 'right', 'drift', 'flight']) bounds[name] = await target(page, action(name));
-  for (const [i, a] of Object.keys(bounds).entries()) for (const b of Object.keys(bounds).slice(i + 1)) {
-    assert.equal(overlaps(bounds[a], bounds[b]), false, `${a}/${b} hitboxes overlap`);
-  }
+  const bounds = await portraitControls(page);
   const point = (name, id) => ({ id, x: (bounds[name].left + bounds[name].right) / 2,
     y: (bounds[name].top + bounds[name].bottom) / 2, radiusX: 2, radiusY: 2, force: 1 });
   const held = () => page.evaluate(() => [...document.querySelectorAll('[data-mobile-action].held')]
@@ -190,6 +256,14 @@ async function testViewport(browser, width, height) {
     assert.equal(overlaps(...result.statusReadouts), false, 'flight and rank readouts overlap');
     result.checks.push('status-readouts-single-line-no-overflow-or-overlap'); await shot('start');
     result.hitboxes = await touchChecks(page, cdp); result.checks.push('real-multitouch-release-cancel-hitboxes', 'BoatInput-steering-drift-single-flight-edge');
+    if (width === 320) {
+      const noInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+      result.gritFrames = await gritChecks(page, noInsets, shot);
+      await page.evaluate(() => document.querySelector('.hud-grit').classList.add('on', 'settled'));
+      await touchChecks(page, cdp);
+      await page.evaluate(() => document.querySelector('.hud-grit').classList.remove('on', 'settled'));
+      result.checks.push('grit-animation-text-clear-of-controls', 'grit-visible-real-multitouch');
+    }
     for (const [w, h] of [[height, width], [width, height]]) {
       await page.locator(action('drift')).dispatchEvent('pointerdown', { pointerId: 881, pointerType: 'touch', bubbles: true, cancelable: true });
       assert.equal(await page.locator(`${action('drift')}.held`).count(), 1, 'pre-rotation press not held');
@@ -205,6 +279,35 @@ async function testViewport(browser, width, height) {
       await target(page, action('drift')); await target(page, action('flight'));
     }
     result.checks.push('portrait-landscape-portrait-resize'); await shot('rotated-back');
+    if (width === 390) {
+      // A viewport resize approximates browser chrome opening and closing; it
+      // cannot exercise a real phone browser's address bar or system gestures.
+      result.dynamicViewport = [];
+      for (const visibleHeight of [height - 60, height]) {
+        await page.setViewportSize({ width, height: visibleHeight });
+        await page.waitForFunction(({ w, h }) => innerWidth === w && innerHeight === h,
+          { w: width, h: visibleHeight });
+        const metrics = await page.evaluate(() => {
+          const probe = document.createElement('div');
+          probe.style.cssText = 'position:fixed;height:100dvh;visibility:hidden;pointer-events:none';
+          document.body.appendChild(probe);
+          const data = { supportsDvh: CSS.supports('height', '100dvh'),
+            cssDvh: probe.getBoundingClientRect().height, visualHeight: visualViewport.height };
+          probe.remove(); return data;
+        });
+        const hitboxes = await portraitControls(page);
+        if (metrics.supportsDvh) {
+          assert.ok(Math.abs(metrics.cssDvh - metrics.visualHeight) < 1,
+            `dvh did not follow the emulated visual viewport: ${JSON.stringify(metrics)}`);
+          const expectedBottomGap = 14 + Math.min(60, Math.max(40, metrics.visualHeight * 0.07));
+          const bottomGap = visibleHeight - hitboxes.drift.bottom;
+          assert.ok(Math.abs(bottomGap - expectedBottomGap) < 1,
+            `control lift did not follow the emulated visual viewport: ${bottomGap} / ${expectedBottomGap}`);
+        }
+        result.dynamicViewport.push({ visibleHeight, ...metrics, bottomGap: visibleHeight - hitboxes.drift.bottom });
+      }
+      result.checks.push('dynamic-visible-height-control-clearance');
+    }
     // Chrome's safe-area override exercises env() insets rather than mocking CSS rules.
     const insets = { top: 24, right: 0, bottom: 34, left: 0 };
     try { await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets }); result.safeAreaSupported = true; }
@@ -220,8 +323,16 @@ async function testViewport(browser, width, height) {
         probe.remove(); return value;
       });
       assert.deepEqual(result.safeAreaMeasured, { top: 24, bottom: 34 }, 'browser safe-area override was ineffective');
-      for (const name of ['left', 'right', 'drift', 'flight']) await target(page, action(name), insets);
-      await shot('safe-area'); result.checks.push('emulated-24px-top-34px-bottom-safe-area');
+      result.safeAreaHitboxes = await portraitControls(page, insets);
+      for (const name of ['left', 'right', 'drift', 'flight']) {
+        const shift = result.hitboxes[name].bottom - result.safeAreaHitboxes[name].bottom;
+        assert.ok(Math.abs(shift - 30) < 1, `${name} did not move with the 34px safe inset: ${shift}`);
+      }
+      await shot('safe-area'); result.checks.push('emulated-24px-top-34px-bottom-safe-area', 'safe-area-adjusted-control-clearance');
+      if (width === 320) {
+        result.gritSafeFrames = await gritChecks(page, insets, shot);
+        result.checks.push('safe-area-grit-animation-and-reduced-motion');
+      }
       await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
     }
     if (width === 320 || width === 390) {

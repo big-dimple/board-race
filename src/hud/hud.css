@@ -1107,6 +1107,87 @@ body:has(.highlight-video-overlay.on) .hud-grit { display: none; }
   .hud-grit-seal { width: clamp(26px, 4.2vh, 36px); height: clamp(26px, 4.2vh, 36px); font-size: clamp(11px, 1.8vh, 15px); }
 }
 
+/* Portrait controls sit higher for comfortable thumbs. Keep the momentary
+   title in the safe bottom gutter, clear of the course and the touch targets.
+   Reduce the motion amplitude rather than clipping strokes on the small card. */
+@media (pointer: coarse) and (orientation: portrait) {
+  /* Keep the full near-boat widget above the flight hitbox, including its
+     labels and glow. 36px is half the largest (72px) rail box; the extra
+     12px clears its shadows. The mobile controls own the shared bottom values. */
+  .hud-driver-power {
+    top: min(var(--driver-power-y, 56%), calc(100% -
+      var(--portrait-control-bottom, calc(max(14px, env(safe-area-inset-bottom) + 10px) + clamp(40px, 7vh, 60px))) -
+      var(--portrait-action-height, 180px) - 48px));
+  }
+  .hud-grit-card {
+    bottom: calc(env(safe-area-inset-bottom) + 8px);
+    width: min(270px, calc(100vw - 24px));
+    max-width: none;
+    height: 40px;
+    box-sizing: border-box;
+    flex-direction: row;
+    justify-content: center;
+    gap: 6px;
+    padding: 1px 4px;
+  }
+  .hud-grit-kicker { flex: none; gap: 4px; line-height: 1; white-space: nowrap; }
+  .hud-grit-kicker-main { font-size: 12px; letter-spacing: .08em; padding-left: .08em; }
+  .hud-grit-kicker-sub { font-size: 11px; letter-spacing: 0; padding-left: 0; }
+  .hud-grit-cluster { height: 36px; align-items: center; gap: 2px; }
+  .hud-grit-char {
+    font-size: 26px;
+    line-height: 1;
+    filter: drop-shadow(0 0 2px rgba(250, 243, 221, .5)) drop-shadow(0 1px 2px rgba(5, 4, 2, .6));
+  }
+  .hud-grit-char::after { inset: -4%; }
+  .hud-grit-seal { width: 18px; height: 18px; margin: 0 0 0 1px; border-radius: 2px; font-size: 9px; }
+  .hud-grit.on .hud-grit-card { animation-name: hud-grit-card-in, hud-grit-portrait-shake; }
+  .hud-grit.on .hud-grit-char { animation-name: hud-grit-portrait-slam; }
+  .hud-grit.on .hud-grit-char::after { animation-name: hud-grit-portrait-burst; }
+  .hud-grit.on .hud-grit-seal { animation-name: hud-grit-portrait-seal; }
+  .hud-grit.settled .hud-grit-card,
+  .hud-grit.settled .hud-grit-char,
+  .hud-grit.settled .hud-grit-char::after,
+  .hud-grit.settled .hud-grit-seal { animation: none; }
+}
+@media (pointer: coarse) and (orientation: portrait) and (prefers-reduced-motion: reduce) {
+  .hud-grit.on .hud-grit-card,
+  .hud-grit.on .hud-grit-char,
+  .hud-grit.on .hud-grit-char::after,
+  .hud-grit.on .hud-grit-seal { animation: none; }
+}
+@keyframes hud-grit-portrait-shake {
+  0%, 38% { transform: translateX(-50%) translateY(0); }
+  41% { transform: translateX(-50%) translateY(-1px); }
+  44% { transform: translateX(-50%) translateY(.5px); }
+  50%, 51% { transform: translateX(-50%) translateY(0); }
+  54% { transform: translateX(-50%) translateY(-.8px); }
+  57% { transform: translateX(-50%) translateY(.4px); }
+  60% { transform: translateX(-50%) translateY(0); }
+  64% { transform: translateX(-50%) translateY(-.6px); }
+  67% { transform: translateX(-50%) translateY(.3px); }
+  70% { transform: translateX(-50%) translateY(0); }
+  74% { transform: translateX(-50%) translateY(-.4px); }
+  77% { transform: translateX(-50%) translateY(.2px); }
+  80%, 100% { transform: translateX(-50%) translateY(0); }
+}
+@keyframes hud-grit-portrait-slam {
+  0% { opacity: 0; transform: scale(1.1) rotate(var(--rot)); }
+  52% { opacity: 1; transform: scale(.9) rotate(var(--rot)); }
+  76% { transform: scale(1.06) rotate(var(--rot)); }
+  100% { opacity: 1; transform: scale(1) rotate(var(--rot)); }
+}
+@keyframes hud-grit-portrait-burst {
+  0%, 52% { opacity: 0; transform: scale(.5); }
+  66% { opacity: .95; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.2); }
+}
+@keyframes hud-grit-portrait-seal {
+  0% { opacity: 0; transform: rotate(6deg) scale(1.1); }
+  60% { opacity: 1; transform: rotate(6deg) scale(.86); }
+  100% { opacity: 1; transform: rotate(6deg) scale(1); }
+}
+
 /* ---- flight turn callout ----------------------------------------------------- */
 
 .hud-turn-warning {
@@ -1870,6 +1951,14 @@ body:has(.highlight-video-overlay.on) .hud-grit { display: none; }
 
 .hud.lesson-on > :not(.hud-retry-lesson):not(.hud-interruption) {
   opacity: 0;
+}
+
+/* An active warning's opacity animation otherwise overrides the lesson's
+   HUD fade and leaves a stale countdown above the frozen failure review. */
+.hud.lesson-on .hud-wrongway {
+  animation: none;
+  opacity: 0;
+  visibility: hidden;
 }
 
 .hud-lesson-continue,
@@ -3959,6 +4048,91 @@ body:has(.hud-medal-ceremony.on) .hud-radio,
 }
 
 
+/* Keep the missile notice at the right edge in portrait rather than placing
+   a landscape-sized picture over the race status and the approaching gate. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .hud-missile-pip {
+    top: calc(env(safe-area-inset-top) + 45px);
+    right: max(8px, env(safe-area-inset-right));
+    width: min(132px, calc(100vw - 184px));
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+  .hud:has(.hud-wrongway.on) .hud-missile-pip { top: calc(env(safe-area-inset-top) + 106px); }
+  /* The compact PiP already communicates this launch; keep other event and
+     danger notices visible, and let the pooled card's timer run normally. */
+  .hud.missile-pip-on .hud-impact[data-source='missile-launch'] { visibility: hidden; }
+  /* A real lock notice remains readable beside the PiP, including while the
+     danger banner owns the full-width band above them. */
+  .hud.missile-pip-on .hud-impact[data-source='missile-lock'] .hud-impact-copy {
+    left: max(8px, env(safe-area-inset-left));
+    right: calc(max(8px, env(safe-area-inset-right)) + min(132px, calc(100vw - 184px)) + 8px);
+    width: auto;
+    max-width: none;
+    animation-name: hud-missile-lock-copy;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hud.missile-pip-on .hud-impact[data-source='missile-lock'].on .hud-impact-copy {
+      animation: none !important;
+      opacity: 1;
+      transform: none;
+    }
+  }
+  .hud-missile-pip-header {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    padding: 3px;
+  }
+  .hud-missile-pip-tag { font-size: 11px; letter-spacing: 0; }
+  .hud-missile-pip-dist { font-size: 11px; letter-spacing: 0; }
+  .hud-missile-pip-slot {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    display: flex;
+    align-items: center;
+    height: 100%;
+    min-height: 36px;
+    aspect-ratio: auto;
+    border: 1.5px solid rgba(255, 83, 110, .6);
+    border-radius: 6px 0 0 6px;
+  }
+  .hud-missile-art { width: 100%; height: auto; }
+  /* The faded launch thumbnail no longer carries information after a
+     deflection. Give that space to its full outcome text on a short phone. */
+  .hud-missile-pip.deflected .hud-missile-pip-slot { display: none; }
+  .hud-missile-pip.deflected .hud-missile-pip-header,
+  .hud-missile-pip.deflected .hud-missile-pip-cue { grid-column: 1 / -1; }
+  .hud-missile-pip-cue {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+    padding: 3px;
+    font-size: 11px;
+    line-height: 1.1;
+    overflow-wrap: anywhere;
+  }
+  .hud-missile-pip.deflected .hud-missile-pip-cue {
+    background: #09251d;
+    color: #c4ffe5;
+  }
+  .hud-missile-tutor {
+    top: calc(env(safe-area-inset-top) + 160px);
+    right: max(8px, env(safe-area-inset-right));
+    gap: 3px;
+    transform: none;
+  }
+  .hud-missile-tutor-main { gap: 0; padding: 2px 3px; font-size: 11px; }
+  .hud-missile-tutor-sub { gap: 0; padding: 2px 3px; margin-top: 0; font-size: 10.5px; }
+}
+
+@keyframes hud-missile-lock-copy {
+  0% { opacity: 0; transform: scale(.96); }
+  18%, 80% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(.96); }
+}
+
 /* Portrait phones use a separate vertical information hierarchy. The route
    remains clear between the top status stack and the bottom thumb controls. */
 @media (pointer: coarse) and (orientation: portrait) {
@@ -4014,6 +4188,10 @@ body:has(.hud-medal-ceremony.on) .hud-radio,
   .hud-flight-prompt-en { font-size: 9px; }
   .hud-flight-prompt-cn { margin-top: 2px; font-size: 16px; line-height: 1.1; white-space: normal; overflow-wrap: anywhere; }
   .hud-flight-prompt-rule { margin-top: 3px; font-size: 10px; line-height: 1.2; white-space: normal; }
+  /* The warning owns the top band while active. Keep the extension/launch
+     hint below even the two-line warning without covering the nearby rail. */
+  .hud:has(.hud-wrongway.on) .hud-flight-prompt { top: calc(env(safe-area-inset-top) + 106px); }
+  .hud:has(.hud-wrongway.on) .hud-flight-prompt-cn { font-size: clamp(12px, 3.75vw, 14px); }
 
   .hud-medal-art {
     left: 50%;

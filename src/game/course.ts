@@ -1496,6 +1496,13 @@ export class Course implements ICourse {
   private playerFlightPressure = 0;
   private flightFlowTime = 0;
   private playerSurfaceU = 0;
+  private playerSurfaceDistance = Infinity;
+  private playerSurfaceSampleOwner = -1;
+  // Captured from the normal gameplay projection, reused by presentation.
+  private playerFlightU = 0;
+  private playerFlightDistance = Infinity;
+  private playerFlightSampleRoute = -1;
+  private playerFlightSampleOwner = -1;
   private readonly playerPosition = new THREE.Vector3();
   private playerTargetGateDistance = -1;
   private playerTargetAnchorScale = 1;
@@ -1857,6 +1864,49 @@ export class Course implements ICourse {
     return runtimePointAt(runtime, u, out);
   }
 
+  /**
+   * Presentation-only preview of the visible, owned flight branch. It samples
+   * the same authored curve as guidance/scoring and never changes route state.
+   * Stop after the gate or when the boat is far outside the flight corridor:
+   * a camera must not drag the player's view toward a stale/behind branch.
+   */
+  portraitFlightPreview(boat: IBoat, out: THREE.Vector3): boolean {
+    const st = boat.state;
+    const slot = st.flightRouteIndex >= 0 ? st.flightRouteIndex : st.flightRouteCursor % FLIGHT_ROUTES.length;
+    if (boat.id !== this.guidanceBoatId || boat.id !== this.playerSurfaceSampleOwner || slot !== this.activeGuideRoute ||
+        st.flightRouteState === 'passed' || st.flightRouteState === 'failed') return false;
+    const runtime = FLIGHT_RUNTIME[slot];
+    if (!runtime) return false;
+    // A water driver without charge cannot take this branch. Once qualified
+    // for Final, the branch is optional, so do not steer the camera off the
+    // player's chosen water route until an actual launch commits the branch.
+    if (st.flightPhase === 'surface') {
+      if (st.flightCharges <= 0 || st.flightsCleared >= FLIGHT_ROUTES.length) return false;
+    } else if (st.flightRouteState !== 'active' && this.playerLaunchCommittedRoute !== slot) {
+      return false;
+    }
+    const def = runtime.def;
+    let u = this.playerSurfaceU;
+    if (st.flightRouteState === 'active') {
+      if (this.playerFlightSampleRoute !== slot || this.playerFlightSampleOwner !== boat.id ||
+          this.playerFlightDistance > Math.max(26, def.corridorHalfWidth + 14)) return false;
+      u = this.playerFlightU;
+    } else if (u < def.entryU - 65 / LAP_LENGTH || this.playerSurfaceDistance > 28) {
+      // Route 4's early visual reveal spans more than 100m. Its launch marker
+      // can be visible there, but turning the camera that early hijacks ordinary
+      // surface driving; wait until the last 65m of the actual approach.
+      return false;
+    }
+    const gateU = def.gateUs[st.flightGateProgress];
+    if (gateU === undefined || u >= gateU) return false;
+    // About 1.5 seconds of travel at race speed, with bounds for slow/fast
+    // boats. Canonical u remains the same authored route coordinate used by AI.
+    const aheadM = THREE.MathUtils.clamp(40 + Math.abs(st.speed) * 0.8, 40, 80);
+    const targetU = Math.min(gateU, Math.max(def.entryU, u + aheadM / LAP_LENGTH));
+    runtimePointAt(runtime, targetU, out);
+    return true;
+  }
+
   routeTangentAt(routeId: CourseRouteId, u: number, out: THREE.Vector3): THREE.Vector3 {
     if (routeId === 'surface') return this.tangentAt(u, out);
     const runtime = flightRuntime(routeId);
@@ -2048,6 +2098,12 @@ export class Course implements ICourse {
     this.playerFlightPressure = 0;
     this.flightFlowTime = 0;
     this.playerSurfaceU = 0;
+    this.playerSurfaceDistance = Infinity;
+    this.playerSurfaceSampleOwner = -1;
+    this.playerFlightU = 0;
+    this.playerFlightDistance = Infinity;
+    this.playerFlightSampleRoute = -1;
+    this.playerFlightSampleOwner = -1;
     this.playerTargetGateDistance = -1;
     this.playerTargetAnchorScale = 1;
     this.playerActionCue = 'none';
@@ -2509,6 +2565,8 @@ export class Course implements ICourse {
         const acceptedLaunch = this.playerPreviousFlightPhase === 'surface' && st.flightPhase === 'spool';
         this.playerPreviousFlightPhase = st.flightPhase;
         this.playerSurfaceU = surfaceU;
+        this.playerSurfaceDistance = _routeSample.distance;
+        this.playerSurfaceSampleOwner = id;
         this.playerPosition.copy(pos);
         this.playerFlightReady = st.flightCharges > 0;
         this.playerFlightIndex = st.flightRouteIndex >= 0
@@ -2609,6 +2667,10 @@ export class Course implements ICourse {
       nearestOnFlight(runtime, pos.x, pos.z);
       const near = runtime.near;
       if (id === this.guidanceBoatId) {
+        this.playerFlightU = near.u;
+        this.playerFlightDistance = near.distance;
+        this.playerFlightSampleRoute = routeIndex;
+        this.playerFlightSampleOwner = id;
         this.computeLaunchJudgment(st, def, surfaceU, _routeSample.distance, near.distance, near.u, _launchJudgment);
         this.playerLaunchDeadlineM = _launchJudgment.deadlineM;
         this.playerFlightOrphan = _launchJudgment.orphan;

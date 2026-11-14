@@ -45,6 +45,11 @@ const ROLL_PER_G = 0.008; // rad of camera roll per m/s² lateralG
 const ROLL_MAX = 0.061; // ≈ 3.5°
 const ROLL_RATE = 7; // /s roll smoothing
 const LOOK_RATE = 12; // /s look-at smoothing (chase)
+// A small, damped yaw lets a narrow phone view see around the next real bend
+// while keeping the boat and its steering reference in frame.
+const PORTRAIT_PREVIEW_YAW_MAX = 0.24; // radians, about 14 degrees
+const PORTRAIT_PREVIEW_GAIN = 0.7;
+const PORTRAIT_PREVIEW_RATE = 3.2; // /s, exponential approach and release
 const ORBIT_RATE = 2.6; // /s position smoothing (orbit/results)
 const ORBIT_LOOK_RATE = 5; // /s look-at smoothing (orbit/results)
 const WATER_CLEARANCE = 0.6; // camera never closer than this to the waves (m)
@@ -84,6 +89,8 @@ export interface CameraRigTuning {
   fovBias?: number;
   /** Full-width mobile camera only; split-screen cameras retain their own composition. */
   portraitFraming?: boolean;
+  /** Read-only world point on the currently visible player-owned flight route. */
+  portraitRoutePreview?: (boat: IBoat, out: THREE.Vector3) => boolean;
 }
 
 export class CameraRig {
@@ -97,6 +104,7 @@ export class CameraRig {
   private readonly lookAhead: number;
   private readonly fovBias: number;
   private readonly portraitFraming: boolean;
+  private readonly portraitRoutePreview?: (boat: IBoat, out: THREE.Vector3) => boolean;
   private activeMode: CameraMode = 'orbit';
   private initialized = false;
 
@@ -115,6 +123,8 @@ export class CameraRig {
   private roll = 0;
   private accelLag = 0;
   private flightBlend = 0;
+  private portraitPreviewYaw = 0;
+  private portraitPreviewTarget = 0;
   private flightWasActive = false;
   private boostWasActive = false;
   private driftBlend = 0;
@@ -140,6 +150,7 @@ export class CameraRig {
   private readonly helm = new THREE.Vector3();
   private readonly finalPos = new THREE.Vector3();
   private readonly finalLook = new THREE.Vector3();
+  private readonly previewPoint = new THREE.Vector3();
 
   constructor(camera: THREE.PerspectiveCamera, tuning: CameraRigTuning = {}) {
     this.camera = camera;
@@ -150,6 +161,7 @@ export class CameraRig {
     this.lookAhead = tuning.lookAhead ?? LOOK_AHEAD;
     this.fovBias = tuning.fovBias ?? 0;
     this.portraitFraming = tuning.portraitFraming ?? false;
+    this.portraitRoutePreview = tuning.portraitRoutePreview;
   }
 
   startShowcase(duration = 8): void {
@@ -299,6 +311,11 @@ export class CameraRig {
 
   getCollisionImpactLevel(): CameraImpactLevel {
     return this.collisionImpactLevel;
+  }
+
+  /** Read-only harness diagnostics for the bounded portrait look-ahead. */
+  portraitPreviewStatus(): { yaw: number; target: number } {
+    return { yaw: this.portraitPreviewYaw, target: this.portraitPreviewTarget };
   }
 
   collisionImpactStatus(): Record<string, number | string | boolean> {
@@ -588,6 +605,36 @@ export class CameraRig {
       target.sub(look).multiplyScalar(1 + 0.4 * portrait).add(look);
       if (this.activeMode === 'chase' || this.activeMode === 'countdown') look.y += 1.2 * portrait;
       fovTarget = Math.min(96, fovTarget + 14 * portrait);
+    }
+    // Aim around the real route instead of inventing a marker or changing the
+    // boat's path. Orbit the chase pose around the boat as one unit, so looking
+    // into a bend does not push the boat off a narrow screen. The bounded offset
+    // eases away at route end, mode change or device rotation.
+    let previewYaw = 0;
+    if (portrait > 0 && this.activeMode === 'chase' && this.portraitRoutePreview?.(boat, this.previewPoint)) {
+      const dx = this.previewPoint.x - bx;
+      const dz = this.previewPoint.z - bz;
+      const forward = dx * fx + dz * fz;
+      if (forward > 8) {
+        const right = dx * fz - dz * fx;
+        previewYaw = clamp(Math.atan2(right, forward) * PORTRAIT_PREVIEW_GAIN,
+          -PORTRAIT_PREVIEW_YAW_MAX, PORTRAIT_PREVIEW_YAW_MAX);
+      }
+    }
+    this.portraitPreviewTarget = previewYaw;
+    this.portraitPreviewYaw += (previewYaw - this.portraitPreviewYaw) * (1 - Math.exp(-PORTRAIT_PREVIEW_RATE * dt));
+    const yaw = this.portraitPreviewYaw * portrait;
+    if (this.activeMode === 'chase' && Math.abs(yaw) > 1e-5) {
+      const sin = Math.sin(yaw);
+      const cos = Math.cos(yaw);
+      const tx = target.x - bx;
+      const tz = target.z - bz;
+      const lx = look.x - bx;
+      const lz = look.z - bz;
+      target.x = bx + tx * cos + tz * sin;
+      target.z = bz - tx * sin + tz * cos;
+      look.x = bx + lx * cos + lz * sin;
+      look.z = bz - lx * sin + lz * cos;
     }
     this.roll += (rollTarget - this.roll) * (1 - Math.exp(-ROLL_RATE * dt));
 
