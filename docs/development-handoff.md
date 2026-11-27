@@ -33,3 +33,15 @@
   - `radio-technique` 在 `1440×900` 硬件 GPU 顺利呈现于视口内（`left: 622.11, right: 1427.11`）。
   - `390×844` 实机模式（`?mobile=1`）从点击 GO、破水开场到进入 `.mobile-controls.racing` 全程实测 **`14.711s` 通过**，`KeyV` 视角热键与 `SOUND` 面板同步切换通过。
 - **WSL 无头自动化回归（于回退 `sky.ts` SwiftShader 低分采样分支前执行）**：`verify:audio`、`verify:collision`、`verify:team`（含双人分屏键盘/手柄）、`verify:portrait-overlays`（25/25）、`verify:portrait` 4 档竖屏视口（`320×568` / `360×640` / `390×844` / `430×932`）全部通过。
+
+## 2026-11-27 Phase 2 全域电影感五刀重构
+
+### 新增/重构核心模块
+- `src/cel/transitions.ts`, `src/cel/postPipeline.ts`, `src/cel/cinemaTypography.ts` [NEW], `src/cel/hdrCelebration.ts` [NEW]: 完整 10 种 GLSL3 物理/光学转场（非激活 `2×2` 休眠，`accelerate()` `3.5×` 快进）、`PostPipeline.setTypographyPass()` 与 `setReplayOptics()`、28-tap Vogel 散景 WebGL 实例字形引擎 `CinemaTypography`、3D HDR 冲击波/火花庆典 `HdrCelebrationSystem`。
+- `src/game/course.ts`, `src/hud/finaleCelebration.ts`, `src/hud/medalCeremony.ts`: 碳纤空气动力学 `START` 龙门（`0` `CanvasTexture`，实例化字形与方格旗、`setCountdownLights(0..4)`）、流体光学丝带与金属光学庆典画布。
+- `src/hud/expansionGallery.ts/.css`, `src/hud/highlightVideo.ts/.css`, `src/audio/cinemaAudio.ts` [NEW], `src/audio/audio.ts`, `src/main.ts`: `ExpansionGallery` 2.5D 视差倾斜 + 7 生态粒子场 + `tear`/`portal-out` 钩子；`HighlightVideo` `REC 4K 60FPS · HDR` 转播取景框；48 kHz `CinemaAudioBank` 转场拟音 + `airGust` + `2.2s` 立体声飞行大厅混响及回放慢动作 LPF。
+
+### 扩展验收场景与实机测试结果
+- `src/main.ts` 新增 10 个确定性 Harness 场景：`start-gantry-hero`、`countdown-bokeh`、`transition-fold`、`transition-line`、`transition-slam`、`transition-flaps`、`transition-tear`、`transition-portal-out`、`finale-hdr-slam`、`expansion-dossier`。
+- **构建与契约套件**：`npx tsc --noEmit && npm run build` 退出码 `0`（120 模块）；`verify:audio`（`audio contract: OK`）、`verify:collision`（`collision contract: OK`）、`verify:team`（PASSED）、`harness/portrait-overlays.mjs`（25/25）、`harness/failure-review.mjs`（5/5）全部通过。
+- **Windows 硬件 GPU 实测（NVIDIA GeForce GTX 1050 Ti Direct3D11 + Edge Playwright）**：`1440×900` / `844×390` / `390×844` 全量 25 张截图通过，`0` Console Errors、`0` Page Errors，`START_GANTRY_STATUS: {"canvasTextures":0,"meshes":66,"glyphInstances":18,"checkerInstances":24}`、`RADIO_TECHNIQUE_PASS: true`、`REPLAY_UI_PASS: {"overlay":true,"play":true,"cont":true}`、`EXPANSION_DOSSIER_PASS: {"open":true,"name":"沙漠：圣甲虫","hasReturn":true}`。

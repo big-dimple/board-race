@@ -763,91 +763,331 @@ const START_GLYPHS: Record<string, readonly (readonly [number, number, number, n
   R: [[0, .39, 1, .22], [0, .78, 1, .22], [0, 0, .22, 1], [.78, .5, .22, .5], [.55, 0, .22, .55]],
 };
 
-function makeStartGantryVisuals(): {
-  towerMaterial: THREE.Material;
+interface StartGantryVisuals {
+  carbonMaterial: THREE.Material;
+  titaniumMaterial: THREE.Material;
   bannerFront: THREE.Group;
   bannerBack: THREE.Group;
   bannerAccentMaterial: THREE.Material;
   bannerFoamMaterial: THREE.Material;
-} {
-  const foamMat = createToonMaterial({ color: PALETTE.foam, emissive: PALETTE.foam, emissiveIntensity: 0.12 });
+  hdrCyanMaterial: THREE.MeshBasicMaterial;
+  hdrGoldMaterial: THREE.MeshBasicMaterial;
+  countdownLensMaterials: THREE.MeshBasicMaterial[];
+  pennantMaterials: THREE.ShaderMaterial[];
+}
+
+function makeSweptPylonGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const segsY = 12;
+  const ringPts = 10;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let iy = 0; iy <= segsY; iy++) {
+    const f = iy / segsY;
+    const y = 0.85 + f * 8.65;
+    // Graceful inward + forward aero sweep from base (x=0 local) toward crown
+    const cx = -side * Math.pow(f, 1.35) * 0.72;
+    const cz = -0.18 + Math.sin(f * Math.PI * 0.72) * 0.24;
+    const chord = THREE.MathUtils.lerp(2.15, 1.28, Math.pow(f, 0.85));
+    const thick = THREE.MathUtils.lerp(0.92, 0.48, Math.pow(f, 0.8));
+
+    for (let ip = 0; ip <= ringPts; ip++) {
+      const a = (ip / ringPts) * Math.PI * 2;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      // Asymmetric hydro-foil diamond-elliptical profile (sharper leading edge -Z)
+      const lx = Math.sign(cosA) * Math.pow(Math.abs(cosA), 0.78) * (thick * 0.5);
+      const lz = Math.sign(sinA) * Math.pow(Math.abs(sinA), 0.72) * (chord * 0.5) * (sinA < 0 ? 1.15 : 0.88);
+      positions.push(cx + lx, y, cz + lz);
+      uvs.push(ip / ringPts, f);
+    }
+  }
+
+  const stride = ringPts + 1;
+  for (let iy = 0; iy < segsY; iy++) {
+    for (let ip = 0; ip < ringPts; ip++) {
+      const a = iy * stride + ip;
+      const b = a + 1;
+      const c = (iy + 1) * stride + ip;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function archHeightAt(x: number): number {
+  const norm = THREE.MathUtils.clamp(x / 7.9, -1, 1);
+  return 8.92 + 0.58 * (1 - norm * norm);
+}
+
+function makeArchedBridgeGeometry(): THREE.BufferGeometry {
+  const segsX = 24;
+  const ringPts = 8;
+  const profile: readonly (readonly [number, number])[] = [
+    [-0.56, -0.78],
+    [0.08, -0.92],
+    [0.52, -0.58],
+    [0.58, 0.0],
+    [0.48, 0.64],
+    [0.02, 0.88],
+    [-0.48, 0.72],
+    [-0.58, 0.0],
+    [-0.56, -0.78],
+  ];
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let ix = 0; ix <= segsX; ix++) {
+    const u = ix / segsX;
+    const x = THREE.MathUtils.lerp(-7.9, 7.9, u);
+    const cy = archHeightAt(x);
+    const taper = 1 - Math.pow(Math.abs(x / 7.9), 2.2) * 0.14;
+    for (let ip = 0; ip <= ringPts; ip++) {
+      const [py, pz] = profile[ip];
+      positions.push(x, cy + py * taper, pz * taper);
+      uvs.push(u, ip / ringPts);
+    }
+  }
+
+  const stride = ringPts + 1;
+  for (let ix = 0; ix < segsX; ix++) {
+    for (let ip = 0; ip < ringPts; ip++) {
+      const a = ix * stride + ip;
+      const b = a + 1;
+      const c = (ix + 1) * stride + ip;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makeGantryPennantMaterial(phaseOffset: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    name: 'GantryPennant',
+    uniforms: {
+      uTime: { value: 0 },
+      uPhase: { value: phaseOffset },
+      uNightBlend: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uPhase;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float flex = smoothstep(0.0, 1.0, uv.x);
+        float w1 = sin(uv.x * 7.5 - uTime * 6.4 + uPhase) * 0.16;
+        float w2 = cos(uv.x * 13.0 - uTime * 9.8 + uPhase * 1.7) * 0.055;
+        p.z += (w1 + w2) * flex;
+        p.y += sin(uv.x * 5.0 - uTime * 4.2 + uPhase) * 0.05 * flex;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uNightBlend;
+      varying vec2 vUv;
+      vec3 toLin(vec3 c){return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c));}
+      void main() {
+        vec3 obsidian = toLin(vec3(0.08, 0.10, 0.18));
+        vec3 cyan = toLin(vec3(0.24, 0.92, 1.0));
+        vec3 gold = toLin(vec3(1.0, 0.82, 0.25));
+        float stripe = step(0.32, vUv.y) * (1.0 - step(0.68, vUv.y));
+        float tip = smoothstep(0.55, 0.95, vUv.x);
+        vec3 col = mix(obsidian, cyan, stripe);
+        col = mix(col, gold, tip * 0.85);
+        col *= mix(1.15, 1.65, uNightBlend);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
+function makeBeveledStrokeGeometry(w: number, h: number, depth: number, bevel: number): THREE.BufferGeometry {
+  const hw = Math.max(0.02, w * 0.5 - bevel);
+  const hh = Math.max(0.02, h * 0.5 - bevel);
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw, -hh);
+  shape.lineTo(hw, -hh);
+  shape.lineTo(hw, hh);
+  shape.lineTo(-hw, hh);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 2,
+    curveSegments: 1,
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  return geo;
+}
+
+function makeStartGantryVisuals(): StartGantryVisuals {
+  const carbonMat = createToonMaterial({
+    color: 0x182136,
+    rimColor: PALETTE.flight,
+    rimStrength: 0.72,
+    specThreshold: 0.92,
+  });
+  const titaniumMat = createToonMaterial({
+    color: 0xb7c9dc,
+    emissive: 0x26384d,
+    emissiveIntensity: 0.18,
+    rimColor: 0xffffff,
+    rimStrength: 0.92,
+    specThreshold: 0.88,
+  });
+  const foamMat = createToonMaterial({
+    color: 0xf4f8ff,
+    emissive: 0xffe49e,
+    emissiveIntensity: 0.34,
+    specThreshold: 0.88,
+  });
   const inkMat = createToonMaterial({ color: PALETTE.ink });
-  const accentMat = createToonMaterial({ color: PALETTE.uiAccent, emissive: PALETTE.uiAccent, emissiveIntensity: 0.28 });
+  const accentMat = createToonMaterial({
+    color: PALETTE.flight,
+    emissive: PALETTE.flight,
+    emissiveIntensity: 0.42,
+  });
+  const hdrCyanMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0.22, 2.25, 2.95),
+    toneMapped: false,
+  });
+  const hdrGoldMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(2.65, 1.85, 0.38),
+    toneMapped: false,
+  });
+
   const bannerFront = new THREE.Group();
   const bannerBack = new THREE.Group();
-  const panelGeo = new THREE.BoxGeometry(17, 2.6, 0.16);
-  const panel = new THREE.Mesh(panelGeo, foamMat);
-  panel.userData.noOutline = true;
-  bannerFront.add(panel);
-  const backPanel = new THREE.Mesh(panelGeo, foamMat);
-  backPanel.userData.noOutline = true;
-  bannerBack.add(backPanel);
-  const edgeParts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 2; i++) {
-    const edge = new THREE.BoxGeometry(0.3, 2.05, 0.18);
-    edge.translate(i === 0 ? -8.32 : 8.32, 0, 0.15);
-    edgeParts.push(edge);
-  }
-  const edgeGeo = mergeGeometries(edgeParts, false);
-  edgeParts.forEach((part) => part.dispose());
-  if (!edgeGeo) throw new Error('Unable to merge START banner edges');
-  const edges = new THREE.Mesh(edgeGeo, accentMat);
-  edges.name = 'start-banner-edges';
-  edges.userData.noOutline = true;
-  bannerFront.add(edges);
-  const backEdges = edges.clone();
-  backEdges.name = 'start-banner-edges-back';
-  bannerBack.add(backEdges);
+  bannerFront.name = 'start-banner-front';
+  bannerBack.name = 'start-banner-back';
 
-  // Restore the race-checker identity without restoring the CanvasTexture
-  // upload that could turn the entire landmark black on a cold mobile load.
-  // The approach face keeps one checker row above and below START; the exit
-  // face is the original full 16 x 4 finish checker.
-  const cellWidth = 17 / 16;
-  const cellHeight = 2.6 / 4;
-  const checkerParts = (fullFace: boolean): THREE.BufferGeometry[] => {
+  // Curved aerodynamic bridge truss (positioned in gantry space around y = 0..1 relative to arch base)
+  const bridgeGeo = makeArchedBridgeGeometry();
+  bridgeGeo.translate(0, -8.92, 0);
+  const bridgeMesh = new THREE.Mesh(bridgeGeo, carbonMat);
+  bridgeMesh.name = 'start-bridge-arch';
+  bannerFront.add(bridgeMesh);
+
+  // Forward aerodynamic splitter vane (faces -Z after bannerFront 180deg Y rotation -> local +Z)
+  const vaneParts: THREE.BufferGeometry[] = [];
+  const vanePlate = new THREE.BoxGeometry(15.2, 0.12, 0.78);
+  vanePlate.translate(0, -0.52, 0.72);
+  vaneParts.push(vanePlate);
+  for (let i = -3; i <= 3; i++) {
+    const strut = new THREE.BoxGeometry(0.14, 0.56, 0.42);
+    strut.rotateZ(i * 0.08);
+    strut.translate(i * 2.15, -0.22 + (1 - Math.abs(i) / 3.5) * 0.25, 0.56);
+    vaneParts.push(strut);
+  }
+  const vaneGeo = mergeGeometries(vaneParts, false);
+  vaneParts.forEach((part) => part.dispose());
+  if (!vaneGeo) throw new Error('Unable to merge START splitter vane');
+  const vaneMesh = new THREE.Mesh(vaneGeo, titaniumMat);
+  vaneMesh.name = 'start-splitter-vane';
+  vaneMesh.userData.noOutline = true;
+  bannerFront.add(vaneMesh);
+
+  // HDR emissive cyan & gold edge light bars along the arch & splitter
+  const frontStripGeo = new THREE.BoxGeometry(14.8, 0.08, 0.12);
+  frontStripGeo.translate(0, -0.52, 1.12);
+  const frontStrip = new THREE.Mesh(frontStripGeo, hdrCyanMat);
+  frontStrip.name = 'start-arch-hdr-cyan';
+  frontStrip.userData.noOutline = true;
+  frontStrip.userData.noInk = true;
+  frontStrip.layers.enable(LAYER_ENERGY);
+  bannerFront.add(frontStrip);
+
+  const crownParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 12; i++) {
+    const x0 = THREE.MathUtils.lerp(-7.2, 7.2, (i + 0.5) / 12);
+    const dy = archHeightAt(x0) - 8.92;
+    const seg = new THREE.BoxGeometry(1.16, 0.09, 0.12);
+    seg.translate(x0, dy + 0.56, 0.42);
+    crownParts.push(seg);
+  }
+  const crownStripGeo = mergeGeometries(crownParts, false);
+  crownParts.forEach((part) => part.dispose());
+  if (!crownStripGeo) throw new Error('Unable to merge crown gold strip');
+  const crownStrip = new THREE.Mesh(crownStripGeo, hdrGoldMat);
+  crownStrip.name = 'start-arch-hdr-gold';
+  crownStrip.userData.noOutline = true;
+  crownStrip.userData.noInk = true;
+  crownStrip.layers.enable(LAYER_ENERGY);
+  bannerFront.add(crownStrip);
+
+  // Sleek recessed obsidian fascia for beveled START signage
+  const fasciaGeo = new THREE.BoxGeometry(8.6, 1.72, 0.22);
+  fasciaGeo.translate(0, 0.52, 0.78);
+  const fasciaMesh = new THREE.Mesh(fasciaGeo, inkMat);
+  fasciaMesh.name = 'start-sign-fascia';
+  fasciaMesh.userData.noOutline = true;
+  bannerFront.add(fasciaMesh);
+
+  // Metallic shoulder race-checker inlays (zero CanvasTexture)
+  const addCheckerInlay = (target: THREE.Group, fullFace: boolean, name: string): void => {
     const parts: THREE.BufferGeometry[] = [];
-    for (let row = 0; row < 4; row++) {
-      if (!fullFace && row !== 0 && row !== 3) continue;
-      for (let col = 0; col < 16; col++) {
+    const cols = 16;
+    const cellW = 14.4 / cols;
+    const cellH = 0.34;
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < cols; col++) {
         if ((row + col) % 2 !== 0) continue;
-        const part = new THREE.BoxGeometry(cellWidth, cellHeight, 0.12);
-        part.translate(
-          -8.5 + (col + 0.5) * cellWidth,
-          -1.3 + (row + 0.5) * cellHeight,
-          0.18,
-        );
+        // Front leaves central START plaque clear; back runs full width
+        if (!fullFace && col >= 4 && col <= 11) continue;
+        const x = -7.2 + (col + 0.5) * cellW;
+        const dy = archHeightAt(x) - 8.92;
+        const part = new THREE.BoxGeometry(cellW * 0.9, cellH * 0.88, 0.12);
+        part.translate(x, dy + (row === 0 ? 0.24 : -0.14), fullFace ? 0.86 : 0.72);
         parts.push(part);
       }
     }
-    return parts;
-  };
-  const addChecker = (target: THREE.Group, fullFace: boolean, name: string): void => {
-    const parts = checkerParts(fullFace);
     const geometry = mergeGeometries(parts, false);
     parts.forEach((part) => part.dispose());
     if (!geometry) throw new Error(`Unable to merge ${name}`);
-    const checker = new THREE.Mesh(geometry, inkMat);
+    const checker = new THREE.Mesh(geometry, titaniumMat);
     checker.name = name;
     checker.userData.noOutline = true;
-    checker.userData.startCheckerInstances = fullFace ? 32 : 16;
+    checker.userData.startCheckerInstances = fullFace ? 16 : 8;
     target.add(checker);
   };
-  addChecker(bannerFront, false, 'start-checker-front');
-  addChecker(bannerBack, true, 'start-checker-back');
+  addCheckerInlay(bannerFront, false, 'start-checker-front');
+  addCheckerInlay(bannerBack, true, 'start-checker-back');
 
+  // Beveled 3D metallic START block signage (userData.startGlyphInstances = segmentCount, zero CanvasTexture)
   const text = 'START';
-  const letterWidth = 2.05;
+  const letterWidth = 1.48;
   const startX = -(text.length - 1) * letterWidth * 0.5;
   const segmentCount = [...text].reduce((sum, glyph) => sum + START_GLYPHS[glyph].length, 0);
   const letterParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < text.length; i++) {
     for (const [x, y, width, height] of START_GLYPHS[text[i]]) {
-      const part = new THREE.BoxGeometry(width * 1.65, height * 1.45, 0.12);
+      const part = makeBeveledStrokeGeometry(width * 1.18, height * 1.18, 0.14, 0.032);
       part.translate(
-        startX + i * letterWidth + (x + width * 0.5 - 0.5) * 1.65,
-        (y + height * 0.5 - 0.5) * 1.45,
-        0.18,
+        startX + i * letterWidth + (x + width * 0.5 - 0.5) * 1.18,
+        0.52 + (y + height * 0.5 - 0.5) * 1.18,
+        0.95,
       );
       letterParts.push(part);
     }
@@ -855,14 +1095,60 @@ function makeStartGantryVisuals(): {
   const letterGeo = mergeGeometries(letterParts, false);
   letterParts.forEach((part) => part.dispose());
   if (!letterGeo) throw new Error('Unable to merge START glyphs');
-  const letters = new THREE.Mesh(letterGeo, inkMat);
+  const letters = new THREE.Mesh(letterGeo, foamMat);
   letters.name = 'start-glyphs';
   letters.userData.noOutline = true;
   letters.userData.startGlyphInstances = segmentCount;
   bannerFront.add(letters);
-  bannerFront.name = 'start-banner-front';
-  bannerBack.name = 'start-banner-back';
-  return { towerMaterial: foamMat, bannerFront, bannerBack, bannerAccentMaterial: accentMat, bannerFoamMaterial: foamMat };
+
+  // Overhead 5-Pod F1/Hydro Racing Countdown Light Array (front face toward approaching pack)
+  const lightBar = new THREE.Group();
+  lightBar.name = 'start-countdown-array';
+  lightBar.position.set(0, -0.58, 0.98);
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.72, 0.42), inkMat);
+  housing.name = 'start-countdown-housing';
+  housing.userData.noOutline = true;
+  lightBar.add(housing);
+
+  const bezelGeo = new THREE.TorusGeometry(0.26, 0.045, 8, 18);
+  const lensGeo = new THREE.SphereGeometry(0.22, 12, 10);
+  const countdownLensMaterials: THREE.MeshBasicMaterial[] = [];
+  for (let i = 0; i < 5; i++) {
+    // bannerFront is rotated Math.PI around Y, so local -x maps to world +x (left-to-right from grid view)
+    const lx = (i - 2) * 1.04;
+    const bezel = new THREE.Mesh(bezelGeo, titaniumMat);
+    bezel.position.set(lx, 0, 0.21);
+    bezel.userData.noOutline = true;
+    lightBar.add(bezel);
+
+    const lensMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.08, 0.42, 0.58),
+      toneMapped: false,
+    });
+    countdownLensMaterials.push(lensMat);
+    const lens = new THREE.Mesh(lensGeo, lensMat);
+    lens.name = `start-countdown-pod-${i}`;
+    lens.position.set(lx, 0, 0.19);
+    lens.scale.set(1, 1, 0.65);
+    lens.userData.noOutline = true;
+    lens.userData.noInk = true;
+    lens.layers.enable(LAYER_ENERGY);
+    lightBar.add(lens);
+  }
+  bannerFront.add(lightBar);
+
+  return {
+    carbonMaterial: carbonMat,
+    titaniumMaterial: titaniumMat,
+    bannerFront,
+    bannerBack,
+    bannerAccentMaterial: accentMat,
+    bannerFoamMaterial: foamMat,
+    hdrCyanMaterial: hdrCyanMat,
+    hdrGoldMaterial: hdrGoldMat,
+    countdownLensMaterials,
+    pennantMaterials: [],
+  };
 }
 
 /** Pink low-altitude lock: the open mist aperture only exists above this field. */
@@ -1029,12 +1315,15 @@ function buildRibbonMaterial(uniforms: SurfaceGuideUniforms): THREE.ShaderMateri
       varying float vS;
       varying float vSide;
       varying float vDist;
+      varying float vWaveH;
       ${WAVES_GLSL}
       void main() {
         vec3 p = position;
-        p.y = waveHeight(p.xz, uTime) + 0.135;
+        float wh = waveHeight(p.xz, uTime);
+        p.y = wh + 0.135;
         vS = uv.x;
         vSide = uv.y;
+        vWaveH = wh;
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         vDist = -mv.z;
         gl_Position = projectionMatrix * mv;
@@ -1044,6 +1333,7 @@ function buildRibbonMaterial(uniforms: SurfaceGuideUniforms): THREE.ShaderMateri
       uniform float uTime;
       uniform vec3 uColor;
       uniform vec3 uFoam;
+      uniform vec3 uTurnColor;
       uniform float uPlayerS;
       uniform float uLapLength;
       uniform float uMaskStart;
@@ -1060,6 +1350,8 @@ function buildRibbonMaterial(uniforms: SurfaceGuideUniforms): THREE.ShaderMateri
       varying float vS;
       varying float vSide;
       varying float vDist;
+      varying float vWaveH;
+      vec3 toLin(vec3 c){return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c));}
       void main() {
         float ahead = mod(vS - uPlayerS + uLapLength, uLapLength);
         float behind = mod(uPlayerS - vS + uLapLength, uLapLength);
@@ -1068,47 +1360,64 @@ function buildRibbonMaterial(uniforms: SurfaceGuideUniforms): THREE.ShaderMateri
         float trailingSide = 1.0 - step(0.5 * uLapLength, behind);
         float distanceVisible = mix(forwardVisible, trailingVisible, trailingSide);
         float visible = distanceVisible;
-        // Keep the water route clearly readable without completely erasing the track
         float guideMaskSoft = smoothstep(uMaskStart - uMaskFeather, uMaskStart + uMaskFeather, vS) *
           (1.0 - smoothstep(uMaskEnd - uMaskFeather, uMaskEnd + uMaskFeather, vS));
         visible *= mix(1.0, 0.55, uGuideActive * guideMaskSoft);
         float launchMaskSoft = smoothstep(uLaunchGateS - uMaskFeather, uLaunchGateS + uMaskFeather, vS) *
           (1.0 - smoothstep(uLaunchGateEndS - uMaskFeather, uLaunchGateEndS + uMaskFeather, vS));
-        // The launch window reads as a colored band on the spine, not a hole:
-        // players need to see where the legal takeoff span ends at the portal
-        // deadline line.
         float launchBand = uLaunchGateActive * launchMaskSoft;
         float launchPulse = 0.5 + 0.5 * sin(vS * 1.35 - uTime * 5.2);
+
         float side = abs(vSide);
-        float softEdge = 1.0 - smoothstep(0.72, 1.0, side);
-        float pulseSpeed = mix(0.55, 0.85, uNightBlend);
-        float packetPhase = fract(vS / 21.0 - uTime * pulseSpeed);
-        float packet = smoothstep(0.04, 0.2, packetPhase) *
-          (1.0 - smoothstep(0.66, 0.94, packetPhase));
-        float drift = sin(vS * 0.19 - uTime * 1.7) * 0.025;
-        float flowA = 1.0 - smoothstep(0.018, 0.066, abs(vSide - (0.22 + drift)));
-        float flowB = 1.0 - smoothstep(0.018, 0.066, abs(vSide - (-0.22 - drift)));
-        float flow = max(flowA, flowB) * (0.48 + packet * 0.52);
-        // The route is a wake laid over the water, not a painted lane. Keep
-        // enough body for long-range navigation, then carve it into moving
-        // translucent pockets so the wave texture remains the hero surface.
-        float current = 0.5 + 0.26 * sin(vS * 0.31 - uTime * 1.15 + vSide * 2.8) +
-          0.16 * sin(vS * 0.77 + uTime * 0.62 - vSide * 5.4) +
-          0.08 * sin(vS * 1.43 - uTime * 1.9);
-        float waterPocket = smoothstep(0.28, 0.78, current);
-        float centerVeil = (1.0 - smoothstep(0.08, 0.62, side)) * (0.38 + waterPocket * 0.62);
-        float navSpine = 1.0 - smoothstep(0.04, 0.12, side);
-        float veil = softEdge * (${SURFACE_GUIDE_BASE_ALPHA.toFixed(3)} * (0.55 + waterPocket * 0.45) + packet * 0.04);
-        float nightPulse = mix(1.0, 1.45, uNightBlend);
-        float alpha = veil + centerVeil * (0.06 * nightPulse) + navSpine * (0.42 + packet * 0.08) * nightPulse + flow * (0.32 * nightPulse);
+        float softEdge = 1.0 - smoothstep(0.76, 1.0, side);
+        float pulseSpeed = mix(0.65, 1.05, uNightBlend);
+        float packetPhase = fract(vS / 22.0 - uTime * pulseSpeed);
+        float packet = smoothstep(0.05, 0.22, packetPhase) *
+          (1.0 - smoothstep(0.64, 0.92, packetPhase));
+
+        // Sleek hydrodynamic twin guide filaments + subtle outer wake ticks
+        float drift = sin(vS * 0.16 - uTime * 1.8) * 0.018;
+        float filamentA = 1.0 - smoothstep(0.012, 0.052, abs(vSide - (0.34 + drift)));
+        float filamentB = 1.0 - smoothstep(0.012, 0.052, abs(vSide - (-0.34 - drift)));
+        float filaments = max(filamentA, filamentB);
+        float outerRail = (1.0 - smoothstep(0.008, 0.036, abs(side - 0.68))) * 0.28;
+
+        // Feathered forward directional chevrons (>) readable at 130 km/h
+        float chevSpeed = mix(0.95, 1.42, uNightBlend);
+        float chevPhase = fract((vS + side * 4.8) / 13.5 - uTime * chevSpeed);
+        float chevBlade = smoothstep(0.04, 0.14, chevPhase) * (1.0 - smoothstep(0.20, 0.36, chevPhase));
+        float chevSpan = smoothstep(0.015, 0.06, side) * (1.0 - smoothstep(0.24, 0.35, side));
+        float chevrons = chevBlade * chevSpan;
+
+        // Wave-trough transparency pockets: swells read naturally right through the track
+        float swellWindow = smoothstep(-0.28, 0.42, vWaveH);
+        float current = 0.5 + 0.26 * sin(vS * 0.29 - uTime * 1.15 + vSide * 2.8) +
+          0.16 * sin(vS * 0.73 + uTime * 0.62 - vSide * 5.2) +
+          0.08 * sin(vS * 1.37 - uTime * 1.9);
+        float waterPocket = smoothstep(0.32, 0.78, current) * (0.42 + 0.58 * swellWindow);
+        float veil = softEdge * (0.026 + waterPocket * 0.048 + packet * 0.02);
+        float centerThread = (1.0 - smoothstep(0.016, 0.058, side)) * (0.14 + 0.16 * swellWindow);
+
+        float nightPulse = mix(1.0, 1.42, uNightBlend);
+        float lineEnergy = filaments * (0.56 + packet * 0.32) + chevrons * (0.64 + packet * 0.26) + centerThread + outerRail;
+        float alpha = veil + lineEnergy * 0.62 * nightPulse;
         float localFade = 1.0 - smoothstep(200.0, 250.0, ahead) * 0.15;
         float fade = (vDist < 260.0 ? 1.0 : 0.82) * localFade;
-        vec3 col = mix(uColor, uFoam, 0.32 + navSpine * 0.28 + flow * 0.36 + packet * 0.1);
-        col = mix(col, uLaunchColor, launchBand * (0.45 + launchPulse * 0.3));
-        col *= uEmissiveFloor;
+
+        vec3 baseLin = toLin(uColor);
+        vec3 foamLin = toLin(uFoam);
+        vec3 launchLin = toLin(uLaunchColor);
+        vec3 turnLin = toLin(uTurnColor);
+
+        vec3 col = mix(baseLin, foamLin, 0.24 + filaments * 0.32 + chevrons * 0.46 + packet * 0.12);
+        col = mix(col, turnLin, chevrons * 0.14);
+        col = mix(col, launchLin, launchBand * (0.52 + launchPulse * 0.34));
+        col *= mix(1.05, 1.48, clamp(filaments + chevrons * 0.8, 0.0, 1.0)) * uEmissiveFloor;
+
+        alpha = max(alpha, launchBand * (0.36 + launchPulse * 0.22));
         alpha *= fade;
         alpha *= mix(1.0, 0.18, uFinalApproach);
-        alpha = min(alpha, 0.82);
+        alpha = min(alpha, 0.86);
         alpha *= visible * step(0.008, alpha);
         gl_FragColor = vec4(col, alpha);
       }
@@ -1555,6 +1864,11 @@ export class Course implements ICourse {
   private startTowerCapMat?: THREE.Material;
   private startBannerAccentMat?: THREE.Material;
   private startBannerFoamMat?: THREE.Material;
+  private startHdrCyanMat?: THREE.MeshBasicMaterial;
+  private startHdrGoldMat?: THREE.MeshBasicMaterial;
+  private startCountdownLensMats: THREE.MeshBasicMaterial[] = [];
+  private startPennantMats: THREE.ShaderMaterial[] = [];
+  private countdownStage: 0 | 1 | 2 | 3 | 4 = 0;
   private duckYellowMat?: THREE.Material;
   private duckBeakMat?: THREE.Material;
 
@@ -1622,7 +1936,18 @@ export class Course implements ICourse {
     }
     if (this.startBannerFoamMat && 'emissiveIntensity' in this.startBannerFoamMat) {
       (this.startBannerFoamMat as unknown as { emissiveIntensity: number }).emissiveIntensity =
-        THREE.MathUtils.lerp(0.12, 0.75, clamped);
+        THREE.MathUtils.lerp(0.34, 1.1, clamped);
+    }
+    if (this.startHdrCyanMat) {
+      const m = THREE.MathUtils.lerp(1.0, 1.35, clamped);
+      this.startHdrCyanMat.color.setRGB(0.22 * m, 2.25 * m, 2.95 * m);
+    }
+    if (this.startHdrGoldMat) {
+      const m = THREE.MathUtils.lerp(1.0, 1.32, clamped);
+      this.startHdrGoldMat.color.setRGB(2.65 * m, 1.85 * m, 0.38 * m);
+    }
+    for (const pm of this.startPennantMats) {
+      if (pm.uniforms.uNightBlend) pm.uniforms.uNightBlend.value = clamped;
     }
     if (this.duckYellowMat && 'emissiveIntensity' in this.duckYellowMat) {
       (this.duckYellowMat as unknown as { emissiveIntensity: number }).emissiveIntensity =
@@ -1787,6 +2112,42 @@ export class Course implements ICourse {
     this.externalGateLocks[routeIndex] = locked;
     this.externalGateOffsets[routeIndex] = THREE.MathUtils.clamp(lateralOffset, -6, 6);
     this.applyExternalGateOffset(routeIndex);
+  }
+
+  /** Update the overhead 5-pod F1/Hydro racing countdown light array on the START arch. */
+  setCountdownLights(stage: 0 | 1 | 2 | 3 | 4): void {
+    this.countdownStage = stage;
+    this.applyCountdownLightColors(this.presentationTime);
+  }
+
+  private applyCountdownLightColors(t: number): void {
+    const mats = this.startCountdownLensMats;
+    if (mats.length === 0) return;
+    const stage = this.countdownStage;
+    const nightBoost = 1 + this.timeOfDayBlend * 0.25;
+    if (stage === 0) {
+      const pulse = 0.45 + 0.30 * (0.5 + 0.5 * Math.sin(t * 2.8));
+      for (const m of mats) {
+        m.color.setRGB(0.10 * pulse * nightBoost, 0.72 * pulse * nightBoost, 0.96 * pulse * nightBoost);
+      }
+      return;
+    }
+    if (stage === 4) {
+      const flare = (0.92 + 0.14 * Math.sin(t * 14.0)) * nightBoost;
+      for (const m of mats) {
+        m.color.setRGB(0.28 * flare, 3.55 * flare, 1.15 * flare);
+      }
+      return;
+    }
+    const litCount = stage === 1 ? 2 : stage === 2 ? 4 : 5;
+    const crimson = (stage === 3 ? 3.55 : stage === 2 ? 3.25 : 3.0) * nightBoost;
+    for (let i = 0; i < mats.length; i++) {
+      if (i < litCount) {
+        mats[i].color.setRGB(crimson, 0.13 * nightBoost, 0.18 * nightBoost);
+      } else {
+        mats[i].color.setRGB(0.05, 0.08, 0.12);
+      }
+    }
   }
 
   /** Team stations do not use the independent race's START landmark. */
@@ -3484,6 +3845,12 @@ export class Course implements ICourse {
   update(dt: number, t: number): void {
     this.presentationTime = t;
     this.ribbonMat.uniforms.uTime.value = t;
+    for (const pm of this.startPennantMats) {
+      pm.uniforms.uTime.value = t;
+    }
+    if (this.startGantry?.visible) {
+      this.applyCountdownLightColors(t);
+    }
     this.ribbonMat.uniforms.uPlayerS.value = this.playerSurfaceU * LAP_LENGTH;
     this.updateLaunchGateVisuals(dt, t);
     this.stripMat.uniforms.uTime.value = t;
@@ -4671,26 +5038,7 @@ export class Course implements ICourse {
     });
     foamRingMat.side = THREE.DoubleSide;
     this.checkpointFoamRingMat = foamRingMat;
-    // START/FINISH uses pure geometry for its towers, panel and lettering.
-    // This avoids a first-load mobile GPU race that could upload CanvasTexture
-    // data as black until the page was refreshed.
-    const startVisuals = makeStartGantryVisuals();
-    const towerMat = startVisuals.towerMaterial;
-    this.startBannerFoamMat = startVisuals.bannerFoamMaterial;
-    this.startBannerAccentMat = startVisuals.bannerAccentMaterial;
-    const towerBandMat = createToonMaterial({ color: PALETTE.ink });
-    const towerAccentMat = createToonMaterial({
-      color: PALETTE.uiAccent,
-      emissive: PALETTE.uiAccent,
-      emissiveIntensity: 0.28,
-    });
-    this.startTowerAccentMat = towerAccentMat;
-    const towerCapMat = createToonMaterial({
-      color: PALETTE.hullPlayer,
-      emissive: PALETTE.hullPlayer,
-      emissiveIntensity: 0.5,
-    });
-    this.startTowerCapMat = towerCapMat;
+
     // Keep the proven striped checkpoint silhouette; the duck is the only comedy layer.
     const floatGeo = new THREE.TorusGeometry(0.88, 0.3, 10, 20);
     floatGeo.rotateX(Math.PI / 2);
@@ -4780,26 +5128,7 @@ export class Course implements ICourse {
       return { group: g, balloon };
     };
 
-    const towerGeo = new THREE.CylinderGeometry(0.72, 1.05, 10.0, 12);
-    const towerRadiusAt = (y: number): number => THREE.MathUtils.lerp(1.05, 0.72, y / 10);
-    const towerSection = (fromY: number, toY: number): THREE.BufferGeometry => {
-      const geometry = new THREE.CylinderGeometry(
-        towerRadiusAt(toY) + 0.035,
-        towerRadiusAt(fromY) + 0.035,
-        toY - fromY,
-        12,
-      );
-      geometry.translate(0, (fromY + toY) * 0.5, 0);
-      return geometry;
-    };
-    // Same proportions as the original texture: white / black / white /
-    // black / green from the waterline to the cap, now expressed as geometry.
-    const towerInkParts = [towerSection(1.875, 2.8125), towerSection(7.1875, 8.125)];
-    const towerBandGeo = mergeGeometries(towerInkParts, false);
-    towerInkParts.forEach((part) => part.dispose());
-    if (!towerBandGeo) throw new Error('Unable to merge START tower bands');
-    const towerAccentGeo = towerSection(8.125, 10);
-    const towerCapGeo = new THREE.ConeGeometry(1.08, 1.5, 12);
+
 
     const p = new THREE.Vector3();
     const t = new THREE.Vector3();
@@ -4835,44 +5164,123 @@ export class Course implements ICourse {
       }
     }
 
-    // START/FINISH gantry: two tall striped towers + banner slung high enough
-    // that the chase camera (and airborne free cams) pass cleanly underneath
+    this.buildStartGantry();
+  }
+
+  private buildStartGantry(): void {
+    const startVisuals = makeStartGantryVisuals();
+    const carbonMat = startVisuals.carbonMaterial;
+    const titaniumMat = startVisuals.titaniumMaterial;
+    this.startBannerFoamMat = startVisuals.bannerFoamMaterial;
+    this.startBannerAccentMat = startVisuals.bannerAccentMaterial;
+    this.startTowerAccentMat = startVisuals.bannerAccentMaterial;
+    this.startTowerCapMat = titaniumMat;
+    this.startHdrCyanMat = startVisuals.hdrCyanMaterial;
+    this.startHdrGoldMat = startVisuals.hdrGoldMaterial;
+    this.startCountdownLensMats = startVisuals.countdownLensMaterials;
+    this.startPennantMats = [];
+
+    const p = new THREE.Vector3();
+    const t = new THREE.Vector3();
     CURVE.getPointAt(0, p);
     CURVE.getTangentAt(0, t);
     const heading = Math.atan2(-t.x, t.z);
     const gantry = new THREE.Group();
     gantry.name = 'start-gantry';
-    for (const side of [-1, 1]) {
+
+    const basePlinthGeo = new THREE.CylinderGeometry(1.18, 1.48, 1.1, 8);
+    const baseCollarGeo = new THREE.CylinderGeometry(1.06, 1.24, 0.42, 10);
+    const crownCollarGeo = new THREE.CylinderGeometry(0.76, 0.94, 0.72, 10);
+    const finGeo = new THREE.BoxGeometry(0.24, 1.65, 1.12);
+    const mastGeo = new THREE.CylinderGeometry(0.055, 0.075, 1.45, 8);
+
+    // Tapered triangular pennant geometry anchored at local x=0 -> extending along +x
+    const pennantGeo = new THREE.PlaneGeometry(2.65, 0.62, 14, 2);
+    const pPos = pennantGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pPos.count; i++) {
+      const px = pPos.getX(i) + 1.325;
+      const frac = THREE.MathUtils.clamp(px / 2.65, 0, 1);
+      const py = pPos.getY(i) * (1 - frac * 0.88);
+      pPos.setXYZ(i, px, py, 0);
+    }
+    pennantGeo.computeVertexNormals();
+
+    for (const side of [-1, 1] as const) {
       const tower = new THREE.Group();
-      const shaft = new THREE.Mesh(towerGeo, towerMat);
-      shaft.position.y = 5.0;
-      const bands = new THREE.Mesh(towerBandGeo, towerBandMat);
-      bands.name = 'start-tower-black-bands';
-      bands.userData.noOutline = true;
-      const collar = new THREE.Mesh(towerAccentGeo, towerAccentMat);
-      collar.name = 'start-tower-accent-collar';
-      collar.userData.noOutline = true;
-      const cap = new THREE.Mesh(towerCapGeo, towerCapMat);
-      cap.position.y = 10.6;
-      tower.add(shaft, bands, collar, cap);
+      tower.name = side < 0 ? 'start-pylon-left' : 'start-pylon-right';
+
+      const plinth = new THREE.Mesh(basePlinthGeo, carbonMat);
+      plinth.position.y = 0.55;
+      const baseCollar = new THREE.Mesh(baseCollarGeo, titaniumMat);
+      baseCollar.name = 'start-tower-base-collar';
+      baseCollar.position.y = 1.25;
+      baseCollar.userData.noOutline = true;
+
+      const pylonShaft = new THREE.Mesh(makeSweptPylonGeometry(side), carbonMat);
+      pylonShaft.name = 'start-pylon-shaft';
+
+      const crownCollar = new THREE.Mesh(crownCollarGeo, titaniumMat);
+      crownCollar.name = 'start-tower-accent-collar';
+      crownCollar.position.set(-side * 0.68, 8.95, 0.05);
+      crownCollar.userData.noOutline = true;
+
+      const fin = new THREE.Mesh(finGeo, titaniumMat);
+      fin.name = 'start-pylon-stabilizer';
+      fin.position.set(-side * 0.54, 10.1, 0.12);
+      fin.rotation.z = -side * 0.22;
+
+      // Vertical HDR cyan leading-edge light bar + gold crown stripe
+      const pylonCyan = new THREE.Mesh(new THREE.BoxGeometry(0.08, 7.2, 0.11), startVisuals.hdrCyanMaterial);
+      pylonCyan.name = 'start-pylon-hdr-cyan';
+      pylonCyan.position.set(-side * 0.28, 5.1, -0.82);
+      pylonCyan.rotation.z = side * 0.08;
+      pylonCyan.userData.noOutline = true;
+      pylonCyan.userData.noInk = true;
+      pylonCyan.layers.enable(LAYER_ENERGY);
+
+      const pylonGold = new THREE.Mesh(new THREE.BoxGeometry(0.10, 1.35, 0.12), startVisuals.hdrGoldMaterial);
+      pylonGold.name = 'start-pylon-hdr-gold';
+      pylonGold.position.set(-side * 0.68, 9.75, -0.45);
+      pylonGold.rotation.z = -side * 0.18;
+      pylonGold.userData.noOutline = true;
+      pylonGold.userData.noInk = true;
+      pylonGold.layers.enable(LAYER_ENERGY);
+
+      // Mast & animated tapered racing wind pennant
+      const mast = new THREE.Mesh(mastGeo, titaniumMat);
+      mast.position.set(-side * 0.36, 11.2, 0.16);
+      mast.userData.noOutline = true;
+
+      const pennantMat = makeGantryPennantMaterial(side < 0 ? 0.0 : 1.85);
+      this.startPennantMats.push(pennantMat);
+      const pennant = new THREE.Mesh(pennantGeo, pennantMat);
+      pennant.name = side < 0 ? 'start-pennant-left' : 'start-pennant-right';
+      pennant.position.set(-side * 0.36, 11.55, 0.16);
+      pennant.rotation.y = side > 0 ? -0.36 : Math.PI + 0.36;
+      pennant.userData.pennant = true;
+      pennant.userData.noOutline = true;
+      pennant.userData.noInk = true;
+
+      tower.add(plinth, baseCollar, pylonShaft, crownCollar, fin, pylonCyan, pylonGold, mast, pennant);
       tower.position.x = side * 8.5;
       gantry.add(tower);
     }
-    // START faces the approaching pack. The reverse restores the full finish
-    // checker instead of mirroring or duplicating the word.
+
+    // START faces the approaching pack (-Z). Reverse face carries full metallic checker.
     const bannerFront = startVisuals.bannerFront;
     bannerFront.rotation.y = Math.PI;
-    bannerFront.position.set(0, 8.6, -0.06);
+    bannerFront.position.set(0, 8.92, 0);
     const bannerBack = startVisuals.bannerBack;
-    bannerBack.position.set(0, 8.6, 0.06);
+    bannerBack.position.set(0, 8.92, 0);
     gantry.add(bannerFront, bannerBack);
+
     addOutline(gantry);
     markInk(gantry);
     gantry.position.set(p.x, 0, p.z);
     const yawQ = new THREE.Quaternion().setFromAxisAngle(UP, -heading);
     gantry.quaternion.copy(yawQ);
-    // The tower shafts are solid collision, cached once: the gantry never
-    // moves, so per-frame work is two planar circle tests.
+
+    // Preserve exact physical pillar collision centers (START_GANTRY_PILLAR_RADIUS_M = 2.1 at ±8.5m)
     _sp.set(1, 0, 0).applyQuaternion(yawQ);
     this.startGantryPillars.length = 0;
     this.startGantryPillars.push(
@@ -4881,6 +5289,7 @@ export class Course implements ICourse {
     );
     this.object.add(gantry);
     this.startGantry = gantry;
+    this.applyCountdownLightColors(0);
     this.buildFinalStation(gantry);
     this.floaters.push({
       obj: gantry,

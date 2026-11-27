@@ -98,9 +98,9 @@ export class HighlightRecorder {
   private peakStuntScore = 0;
   private peakStuntTime = 0;
   private peakStuntKind: StuntKind = 'flight';
-  private peakStuntTitle = '🚀 破空翱翔 · 极速穿云';
+  private peakStuntTitle = '破空翱翔 · 极速穿云';
   private peakStuntDetail = '天际雾桥 · 完美腾空穿透光门';
-  private peakStuntBadge = '👑 破空神话';
+  private peakStuntBadge = '破空神话';
   private peakStuntRating = '[ SSS · 破空神话 ]';
 
   // Scratch quaternions for slerp
@@ -127,9 +127,9 @@ export class HighlightRecorder {
     this.peakStuntScore = 0;
     this.peakStuntTime = 0;
     this.peakStuntKind = 'flight';
-    this.peakStuntTitle = '🚀 破空翱翔 · 极速穿云';
+    this.peakStuntTitle = '破空翱翔 · 极速穿云';
     this.peakStuntDetail = '天际雾桥 · 完美腾空穿透光门';
-    this.peakStuntBadge = '👑 破空神话';
+    this.peakStuntBadge = '破空神话';
     this.peakStuntRating = '[ SSS · 破空神话 ]';
   }
 
@@ -201,22 +201,22 @@ export class HighlightRecorder {
       // 1. SSS Flight Corridor Gate Pass (Weight: 100)
       const speedKmh = Math.round(p.speed * 3.6);
       const score = 1200 + Math.min(300, Math.max(0, p.speed - 22) * 15);
-      this.tagCandidate('flight', score, 100, time, `🚀 破空翱翔 · ${speedKmh} KM/H 穿云过门`, '天际雾桥 · 完美腾空穿透光门', '👑 破空神话', '[ SSS · 破空神话 ]');
+      this.tagCandidate('flight', score, 100, time, `破空翱翔 · ${speedKmh} KM/H 穿云过门`, '天际雾桥 · 完美腾空穿透光门', '破空神话', '[ SSS · 破空神话 ]');
     } else if (p.drifting && Math.abs(p.lateralG) > 6.5 && p.speed > 10) {
       // 2. SSS Apex High-G Power Drift (Weight: 85)
       const speedKmh = Math.round(p.speed * 3.6);
       const score = 900 + Math.min(300, Math.abs(p.lateralG) * 15 + Math.max(0, p.speed - 12) * 8);
-      this.tagCandidate('apex_drift', score, 85, time, `⚡ 极限贴弯 · ${speedKmh} KM/H 完美过弯`, '牢牢咬住弯心 · 侧舷水花漫天', '⚡ 弯道主宰', '[ SSS · 弯道主宰 ]');
+      this.tagCandidate('apex_drift', score, 85, time, `极限贴弯 · ${speedKmh} KM/H 完美过弯`, '牢牢咬住弯心 · 侧舷水花漫天', '弯道主宰', '[ SSS · 弯道主宰 ]');
     } else if (p.boosting && p.speed > 16) {
       // 3. SS Jet Boost / Overtake Burst (Weight: 75)
       const speedKmh = Math.round(p.speed * 3.6);
       const score = 800 + Math.min(250, p.speed * 6);
-      this.tagCandidate('speed_burst', score, 75, time, `🔥 绝影突袭 · ${speedKmh} KM/H 破风喷射`, '尾焰全开 · 狂暴推进超速破浪', '🔥 破风之刃', '[ SS · 猎风突袭 ]');
+      this.tagCandidate('speed_burst', score, 75, time, `绝影突袭 · ${speedKmh} KM/H 破风喷射`, '尾焰全开 · 狂暴推进超速破浪', '破风之刃', '[ SS · 猎风突袭 ]');
     } else if (p.position.y > 1.2 && !p.drifting && p.flightPhase === 'surface') {
       // 4. S Wave Crest Jump (Weight: 65)
       const speedKmh = Math.round(p.speed * 3.6);
       const score = 700 + Math.min(200, Math.max(0, p.position.y) * 40 + p.speed * 3);
-      this.tagCandidate('coin_frenzy', score, 65, time, `🌊 惊涛腾跃 · ${speedKmh} KM/H 踏浪起飞`, '逐浪腾空绝美滑翔 · 极致水花视觉拉满', '🌊 逐浪之魂', '[ S · 逐浪飞仙 ]');
+      this.tagCandidate('coin_frenzy', score, 65, time, `惊涛腾跃 · ${speedKmh} KM/H 踏浪起飞`, '逐浪腾空绝美滑翔 · 极致水花视觉拉满', '逐浪之魂', '[ S · 逐浪飞仙 ]');
     }
 
     this.sampleCursor = (this.sampleCursor + 1) % MAX_SAMPLES;
@@ -289,9 +289,9 @@ export class HighlightRecorder {
         1680,
         100,
         peakTime,
-        '💥 遭遇超音速导弹轰杀 · 翻滚 720°',
+        '遭遇超音速导弹轰杀 · 翻滚 720°',
         '飞行空域遭遇战斧/鲨鱼导弹精准直击 · 720° 腾云爆炸坠海',
-        '🎪 喜剧之神',
+        '喜剧之神',
         '[ EX · 喜剧之神 // 凌空轰炸 ]',
       );
     } else if (isDuo && isFlightCorridor) {
@@ -300,9 +300,9 @@ export class HighlightRecorder {
         1350,
         90,
         peakTime,
-        '💥 极限空翻 · 华丽坠海！',
+        '极限空翻 · 华丽坠海！',
         '双人竞技遭遇极限失误 · 华丽翻滚喜剧拉满',
-        '🎪 喜剧之神',
+        '喜剧之神',
         '[ EX · 喜剧之神 ]',
       );
     } else if (isFlightCorridor) {
@@ -311,9 +311,9 @@ export class HighlightRecorder {
         1250,
         85,
         peakTime,
-        '💥 极限腾空 · 华丽坠海！',
+        '极限腾空 · 华丽坠海！',
         '空中走廊极限挑战 · 华丽姿态喜剧拉满',
-        '🎪 喜剧之王',
+        '喜剧之王',
         '[ EX · 喜剧之王 ]',
       );
     } else {
@@ -323,9 +323,9 @@ export class HighlightRecorder {
         1100,
         70,
         peakTime,
-        `💥 弹力四射 · ${speedKmh} km/h 极限回弹 720°`,
+        `弹力四射 · ${speedKmh} km/h 极限回弹 720°`,
         '高强度防撞橡胶梁拉满 · 经典喜剧弹射',
-        '🎪 喜剧之王',
+        '喜剧之王',
         '[ EX · 喜剧之王 ]',
       );
     }

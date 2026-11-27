@@ -58,28 +58,29 @@ export class HighlightVideo {
         <div class="highlight-rec-badge">
           <span class="highlight-rec-dot"></span>
           <span>REC</span>
-          <span class="highlight-rec-specs">[ 4K 60FPS · HDR ]</span>
+          <span class="highlight-rec-specs">4K 60FPS · HDR</span>
           <span class="highlight-rec-time">00:00.00</span>
         </div>
         <div class="highlight-broadcast-title">
-          <span>✨ PLAY OF THE RUN // 高光时刻回放 ✨</span>
+          <span>PLAY OF THE RUN // 高光时刻回放</span>
         </div>
         <div class="highlight-telemetry">
-          <span class="highlight-cam-tag">[ CAM 01 // LOW-APEX TRACK ]</span>
+          <span class="highlight-cam-tag">CAM 01 // LOW-APEX TRACK</span>
           <span class="highlight-speed-tag">0 KM/H</span>
         </div>
       </header>
 
       <!-- Center Stunt Banner -->
       <div class="highlight-stunt-banner">
-        <span class="highlight-stunt-rating">[ SSS · 巅峰高光 ]</span>
-        <h2 class="highlight-stunt-title">🚀 破空飞跃 · 穿云过门</h2>
-        <p class="highlight-stunt-detail">★ 毫秒精准 · 气动拉满 · 全场焦点</p>
+        <span class="highlight-stunt-rating">SSS · APEX STUNT</span>
+        <h2 class="highlight-stunt-title">破空飞跃 · 穿云过门</h2>
+        <p class="highlight-stunt-detail">毫秒精准 · 气动拉满 · 全场焦点</p>
       </div>
 
       <!-- Slow-Mo Tag -->
       <div class="highlight-slowmo-pill">
-        <span>⏱️ 0.35X SLOW-MO</span>
+        <span class="highlight-slowmo-dot" aria-hidden="true"></span>
+        <span>0.35X SLOW-MO</span>
       </div>
 
       <!-- Bottom Video Player Controls Bar -->
@@ -219,7 +220,7 @@ export class HighlightVideo {
 
     this.stuntRatingEl.textContent = clip.stuntRating;
     this.stuntTitleEl.textContent = clip.stuntTitle;
-    this.stuntDetailEl.textContent = `★ ${clip.stuntDetail} · 斩获 ${Math.round(clip.stuntScore)} 荣耀点`;
+    this.stuntDetailEl.textContent = `${clip.stuntDetail} · +${Math.round(clip.stuntScore)} 荣耀点`;
 
     // Re-trigger entrance animation
     this.stuntBannerEl.style.animation = 'none';
@@ -286,8 +287,12 @@ export class HighlightVideo {
     // The end is a resting position, not an instruction to close the replay.
     if (clamped === 1 && this.isPlaying) this.setPlaying(this.onTogglePlay());
     this.onSeek(clamped);
-    this.updateProgress(clamped * this.clip.duration, this.clip.duration,
-      this.clip.startTime + clamped * this.clip.duration, clamped);
+    this.updateProgress(
+      clamped * this.clip.duration,
+      this.clip.duration,
+      this.clip.startTime + clamped * this.clip.duration,
+      clamped,
+    );
   }
 
   private finishScrub(restorePlayback: boolean): void {

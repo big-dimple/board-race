@@ -95,14 +95,20 @@ export class SplitScreenRenderer {
     this.scene.add(tri);
   }
 
-  render(left: THREE.Texture, right: THREE.Texture): void {
+  render(
+    left: THREE.Texture,
+    right: THREE.Texture,
+    target: THREE.WebGLRenderTarget | null = null,
+  ): void {
     const size = this.renderer.getDrawingBufferSize(this.drawingSize);
+    const w = target ? target.width : size.x;
+    const h = target ? target.height : size.y;
     this.material.uniforms.uLeft.value = left;
     this.material.uniforms.uRight.value = right;
-    this.material.uniforms.uWidthPx.value = size.x;
-    this.material.uniforms.uHeightPx.value = size.y;
-    this.renderer.setRenderTarget(null);
-    this.renderer.setViewport(0, 0, size.x, size.y);
+    this.material.uniforms.uWidthPx.value = w;
+    this.material.uniforms.uHeightPx.value = h;
+    this.renderer.setRenderTarget(target);
+    this.renderer.setViewport(0, 0, w, h);
     this.renderer.setScissorTest(false);
     this.renderer.clear(true, true, false);
     this.renderer.render(this.scene, this.camera);

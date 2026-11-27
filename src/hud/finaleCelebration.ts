@@ -11,22 +11,28 @@ export interface FinaleVisualState {
   actionsVisible: boolean;
 }
 
-interface Spark {
+interface RibbonSpark {
   angle: number;
-  distance: number;
+  orbitRadius: number;
+  radialReach: number;
   length: number;
+  thickness: number;
   speed: number;
-  size: number;
   phase: number;
+  tone: 'gold' | 'champagne' | 'cyan';
 }
 
-const SPARKS: readonly Spark[] = Array.from({ length: 52 }, (_, index) => ({
-  angle: index * 2.399963 + (index % 3) * 0.12,
-  distance: 0.14 + (index % 9) * 0.073,
-  length: 0.04 + (index % 5) * 0.014,
-  speed: 0.42 + (index % 7) * 0.055,
-  size: 1.5 + (index % 4) * 0.8,
-  phase: (index * 0.173) % 1,
+const TAU = Math.PI * 2;
+
+const RIBBON_SPARKS: readonly RibbonSpark[] = Array.from({ length: 34 }, (_, index) => ({
+  angle: index * 2.399963 + (index % 3) * 0.08,
+  orbitRadius: 0.11 + (index % 7) * 0.042,
+  radialReach: 0.16 + (index % 8) * 0.056,
+  length: 0.032 + (index % 4) * 0.014,
+  thickness: 0.9 + (index % 3) * 0.45,
+  speed: 0.36 + (index % 6) * 0.055,
+  phase: (index * 0.1618) % 1,
+  tone: index % 9 === 0 ? 'cyan' : index % 3 === 0 ? 'champagne' : 'gold',
 }));
 
 export class FinaleCelebrationCanvas {
@@ -67,90 +73,184 @@ export class FinaleCelebrationCanvas {
     this.state = { phase, progress, flash, crown, impact, actionsVisible };
     this.clear();
     if (elapsed <= 0) return this.state;
+
     const width = Math.max(1, this.canvas.clientWidth || window.innerWidth);
     const height = Math.max(1, this.canvas.clientHeight || window.innerHeight);
     const scale = Math.min(width, height);
     const cx = width * 0.5;
     const cy = height * 0.42;
     const ctx = this.ctx;
+
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
+
+    // 1. Soft slam impact flash & anamorphic radial lens flare
     if (flash > 0) {
-      ctx.fillStyle = `rgba(255,248,198,${flash * 0.52})`;
+      const flashGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, scale * 0.85);
+      flashGrad.addColorStop(0, `rgba(255,250,224,${flash * 0.44})`);
+      flashGrad.addColorStop(0.35, `rgba(255,214,112,${flash * 0.20})`);
+      flashGrad.addColorStop(1, 'rgba(255,207,74,0)');
+      ctx.fillStyle = flashGrad;
       ctx.fillRect(0, 0, width, height);
     }
-    const radius = scale * (0.08 + crown * 0.16);
-    const crownAlpha = 0.25 + crown * 0.7;
-    const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius * 1.5);
-    gradient.addColorStop(0, `rgba(255,250,197,${crownAlpha * 0.8})`);
-    gradient.addColorStop(0.4, `rgba(255,207,74,${crownAlpha * 0.28})`);
-    gradient.addColorStop(1, 'rgba(255,207,74,0)');
-    ctx.fillStyle = gradient;
+
+    const baseRadius = scale * (0.14 + crown * 0.16);
+    const haloAlpha = 0.24 + crown * 0.54;
+
+    // Warm champagne-gold & subtle cyan atmospheric lens glow
+    const coreGlow = ctx.createRadialGradient(cx, cy, 0, cx, cy, baseRadius * 1.9);
+    coreGlow.addColorStop(0, `rgba(255,250,225,${haloAlpha * 0.58})`);
+    coreGlow.addColorStop(0.28, `rgba(255,212,96,${haloAlpha * 0.24})`);
+    coreGlow.addColorStop(0.62, `rgba(85,231,255,${haloAlpha * 0.07})`);
+    coreGlow.addColorStop(1, 'rgba(255,207,74,0)');
+    ctx.fillStyle = coreGlow;
     ctx.beginPath();
-    ctx.arc(cx, cy, radius * 1.5, 0, Math.PI * 2);
+    ctx.arc(cx, cy, baseRadius * 1.9, 0, TAU);
     ctx.fill();
 
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = `rgba(255,239,141,${crownAlpha})`;
-    ctx.lineWidth = Math.max(2.2, scale * 0.004);
+    // Subtle horizontal anamorphic lens streak synchronized with slam / hero settle
+    const flareWidth = width * (0.28 + crown * 0.26 + impact * 0.22);
+    const flareHeight = Math.max(2, scale * 0.008);
+    const flareGrad = ctx.createLinearGradient(cx - flareWidth, cy, cx + flareWidth, cy);
+    flareGrad.addColorStop(0, 'rgba(255,220,120,0)');
+    flareGrad.addColorStop(0.35, `rgba(255,224,132,${haloAlpha * (0.22 + flash * 0.35)})`);
+    flareGrad.addColorStop(0.5, `rgba(255,252,234,${haloAlpha * (0.48 + flash * 0.42)})`);
+    flareGrad.addColorStop(0.65, `rgba(85,231,255,${haloAlpha * (0.18 + flash * 0.24)})`);
+    flareGrad.addColorStop(1, 'rgba(85,231,255,0)');
+    ctx.fillStyle = flareGrad;
+    ctx.fillRect(cx - flareWidth, cy - flareHeight * 0.5, flareWidth * 2, flareHeight);
+
+    // 2. Brushed-gold orbital halos (restrained concentric ellipses with tapered sweep)
+    const rotA = this.reducedMotion ? -0.24 : -0.24 + elapsed * 0.14;
+    const rotB = this.reducedMotion ? 0.31 : 0.31 - elapsed * 0.11;
+    this.drawOrbitalHalo(ctx, cx, cy, baseRadius * 1.08, baseRadius * 0.42, rotA, haloAlpha * 0.85, scale, false);
+    this.drawOrbitalHalo(ctx, cx, cy, baseRadius * 1.34, baseRadius * 0.54, rotB, haloAlpha * 0.52, scale, true);
+
+    // Fine outer calibration hairline ring
+    ctx.strokeStyle = `rgba(255,228,154,${haloAlpha * 0.26})`;
+    ctx.lineWidth = Math.max(1, scale * 0.0014);
     ctx.beginPath();
-    ctx.arc(cx, cy, radius, Math.PI * 0.12, Math.PI * 0.88);
-    ctx.stroke();
-    ctx.strokeStyle = `rgba(255,255,232,${crownAlpha * 0.78})`;
-    ctx.lineWidth *= 0.42;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius * 0.92, Math.PI * 0.18, Math.PI * 0.82);
+    ctx.arc(cx, cy, baseRadius * 1.18, 0, TAU);
     ctx.stroke();
 
-    const points = 7;
-    for (let i = 0; i < points; i++) {
-      const a = Math.PI * 0.18 + (i / (points - 1)) * Math.PI * 0.64;
-      const inner = radius * 0.56;
-      const outer = radius * (1.16 + (i % 2) * 0.16);
-      const x1 = cx + Math.cos(a) * inner;
-      const y1 = cy - Math.sin(a) * inner * 0.72;
-      const x2 = cx + Math.cos(a) * outer;
-      const y2 = cy - Math.sin(a) * outer * 0.72;
-      ctx.strokeStyle = `rgba(255,207,74,${crownAlpha * (0.68 + (i % 2) * 0.22)})`;
-      ctx.lineWidth = Math.max(2, scale * 0.0032);
+    // 3. Delicate metallic ribbon sparks (replacing scattered blobs)
+    const sparkProgress = this.reducedMotion ? 0.42 : Math.min(1, elapsed / 1.25);
+    const sparkDrift = this.reducedMotion ? 0 : elapsed * 0.12;
+    for (const spark of RIBBON_SPARKS) {
+      const cycle = this.reducedMotion
+        ? 0.45
+        : (sparkProgress * spark.speed + spark.phase + sparkDrift) % 1;
+      const alpha = (this.reducedMotion ? 0.36 : Math.sin(cycle * Math.PI) * 0.72) * (0.45 + crown * 0.55);
+      if (alpha <= 0.02) continue;
+
+      const angle = spark.angle + (this.reducedMotion ? 0 : elapsed * 0.09);
+      const dist = scale * (spark.orbitRadius + spark.radialReach * Math.pow(cycle, 0.72));
+      const x = cx + Math.cos(angle) * dist;
+      const y = cy + Math.sin(angle) * dist * 0.64;
+      const len = scale * spark.length * (0.45 + 0.55 * Math.sin(cycle * Math.PI));
+
+      const tx = Math.cos(angle);
+      const ty = Math.sin(angle) * 0.64;
+      const invLen = 1 / (Math.hypot(tx, ty) || 1);
+      const ux = tx * invLen;
+      const uy = ty * invLen;
+
+      const x0 = x - ux * len * 0.65;
+      const y0 = y - uy * len * 0.65;
+      const x1 = x + ux * len * 0.35;
+      const y1 = y + uy * len * 0.35;
+
+      const strokeGrad = ctx.createLinearGradient(x0, y0, x1, y1);
+      if (spark.tone === 'cyan') {
+        strokeGrad.addColorStop(0, 'rgba(85,231,255,0)');
+        strokeGrad.addColorStop(1, `rgba(176,246,255,${alpha})`);
+      } else if (spark.tone === 'champagne') {
+        strokeGrad.addColorStop(0, 'rgba(255,244,206,0)');
+        strokeGrad.addColorStop(1, `rgba(255,251,232,${alpha})`);
+      } else {
+        strokeGrad.addColorStop(0, 'rgba(255,207,74,0)');
+        strokeGrad.addColorStop(1, `rgba(255,221,118,${alpha})`);
+      }
+
+      ctx.strokeStyle = strokeGrad;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = spark.thickness;
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
       ctx.stroke();
     }
 
-    const sparkProgress = this.reducedMotion ? 0.35 : Math.min(1, elapsed / 1.15);
-    for (const spark of SPARKS) {
-      const distance = scale * spark.distance * sparkProgress;
-      const x = cx + Math.cos(spark.angle) * distance;
-      const y = cy + Math.sin(spark.angle) * distance * 0.58;
-      const tail = scale * spark.length * (0.4 + sparkProgress * 0.8);
-      const tx = x - Math.cos(spark.angle) * tail;
-      const ty = y - Math.sin(spark.angle) * tail * 0.58;
-      const alpha = Math.max(0, 1 - Math.max(0, elapsed - 0.15 - spark.phase * 0.55) / 1.5);
-      ctx.strokeStyle = `rgba(255,218,91,${alpha * 0.86})`;
-      ctx.lineWidth = Math.max(1.2, spark.size * (0.55 + impact * 0.7));
+    // 4. Crisp slam shock ring wave (replaces crude thick border)
+    if (impact > 0) {
+      const shockR = scale * (0.12 + (1 - impact) * 0.52);
+      ctx.strokeStyle = `rgba(255,242,190,${impact * 0.58})`;
+      ctx.lineWidth = Math.max(1.2, scale * 0.0045 * impact);
       ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(x, y);
+      ctx.arc(cx, cy, shockR, 0, TAU);
       ctx.stroke();
     }
+
     ctx.restore();
     return this.state;
   }
 
-  visualState(): FinaleVisualState { return this.state; }
+  private drawOrbitalHalo(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    rotation: number,
+    alpha: number,
+    scale: number,
+    cyanAccent: boolean,
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rotation);
 
-  private resize(): void {
-    const width = Math.max(1, Math.floor(this.canvas.clientWidth || window.innerWidth));
-    const height = Math.max(1, Math.floor(this.canvas.clientHeight || window.innerHeight));
-    const dpr = Math.min(1.25, window.devicePixelRatio || 1);
-    this.canvas.width = Math.floor(width * dpr);
-    this.canvas.height = Math.floor(height * dpr);
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const grad = ctx.createLinearGradient(-rx, -ry * 0.5, rx, ry * 0.5);
+    if (cyanAccent) {
+      grad.addColorStop(0, `rgba(85,231,255,${alpha * 0.12})`);
+      grad.addColorStop(0.45, `rgba(255,238,186,${alpha * 0.72})`);
+      grad.addColorStop(1, `rgba(85,231,255,${alpha * 0.45})`);
+    } else {
+      grad.addColorStop(0, `rgba(255,207,74,${alpha * 0.18})`);
+      grad.addColorStop(0.5, `rgba(255,248,214,${alpha})`);
+      grad.addColorStop(1, `rgba(255,207,74,${alpha * 0.24})`);
+    }
+
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = Math.max(1.3, scale * 0.0024);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, TAU);
+    ctx.stroke();
+
+    // Subtle specular glint node on orbital crest
+    ctx.fillStyle = `rgba(255,253,240,${alpha * 0.9})`;
+    ctx.beginPath();
+    ctx.arc(rx, 0, Math.max(1.6, scale * 0.0032), 0, TAU);
+    ctx.fill();
+    ctx.restore();
   }
 
-  private clear(): void {
-    this.ctx.clearRect(0, 0, this.canvas.clientWidth || window.innerWidth, this.canvas.clientHeight || window.innerHeight);
+  visualState(): FinaleVisualState {
+    return this.state;
+  }
+
+  clear(): void {
+    const width = Math.max(1, this.canvas.clientWidth || window.innerWidth);
+    const height = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+    this.ctx.clearRect(0, 0, width, height);
+  }
+
+  private resize(): void {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const width = Math.max(1, this.canvas.clientWidth || window.innerWidth);
+    const height = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+    this.canvas.width = Math.round(width * dpr);
+    this.canvas.height = Math.round(height * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 }

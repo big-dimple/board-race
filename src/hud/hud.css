@@ -72,6 +72,12 @@
   visibility: hidden;
 }
 
+.hud.cinema-countdown .hud-countdown {
+  opacity: 0 !important;
+  animation: none !important;
+  pointer-events: none;
+}
+
 .hud-lap {
   padding: 8px 24px 9px 16px;
 }
@@ -2973,13 +2979,18 @@ body:has(.highlight-video-overlay.on) .hud-grit { display: none; }
 
 /* ---- third-flight medal ceremony ---------------------------------------------------- */
 
+@keyframes medal-ceremony-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 .hud-medal-ceremony {
   position: absolute;
   inset: 0;
   z-index: 60;
   display: none;
   overflow: hidden;
-  background: rgba(4, 7, 20, 0.94);
+  background: radial-gradient(circle at 50% 42%, rgba(8, 14, 38, 0.28) 0%, rgba(4, 7, 20, 0.74) 100%);
   pointer-events: auto;
   isolation: isolate;
   font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
@@ -2993,6 +3004,10 @@ body:has(.highlight-video-overlay.on) .hud-grit { display: none; }
 }
 
 .hud-medal-ceremony.on { display: block; }
+body:not(.harness-mode) .hud-medal-ceremony.on { animation: medal-ceremony-fade 0.32s ease-out 0.18s both; }
+@media (prefers-reduced-motion: reduce) {
+  body:not(.harness-mode) .hud-medal-ceremony.on { animation: none; }
+}
 
 /* Progress bar track along the very bottom edge */
 .hud-medal-ceremony::before {

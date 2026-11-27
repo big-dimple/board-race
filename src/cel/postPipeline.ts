@@ -8,10 +8,12 @@
  *      + private guide/energy layers enabled so emissives bloom in 1 scene pass)
  *   3. Optional MeniscusPass (submerged waterline + wet-visor droplets, parked 2x2 when dry)
  *   4. Sobel interior EdgePass (reusing prePass normals/depth + device-pixel scaling)
- *   5. 6-level Karis-weighted Bloom (4 levels in performance mode)
+ *   5. 6-level Karis-weighted Bloom (4 levels in performance mode, 2 quarter-res on software GL)
  *   6. Cinema Composite: warm halation, optical peripheral zoom blur, micro CA,
- *      radial slam shock-ring, Blender AgX (day) <-> ACES (night), midtone grain
+ *      radial slam shock-ring, replay optical bokeh-DOF & anamorphic flare,
+ *      Blender AgX (day) <-> ACES (night), midtone grain
  *   7. Optional TransitionDirector composite + Triangular Temporal Dither present
+ *   8. Optional CinemaTypography overlay rendered crisp onto final post-dithered target/screen
  */
 import * as THREE from 'three';
 import type { BoatState, RacePhase } from '../contracts';
@@ -60,6 +62,16 @@ export interface MeniscusPassLike {
   warmup?(renderer: THREE.WebGLRenderer): void;
 }
 
+export interface TypographyPassLike {
+  render(
+    renderer: THREE.WebGLRenderer,
+    dstOrNull: THREE.WebGLRenderTarget | null,
+    width: number,
+    height: number,
+  ): void;
+  warmup?(renderer: THREE.WebGLRenderer): void;
+}
+
 export interface PostPipeline {
   render(): void;
   renderToTexture(): THREE.Texture;
@@ -70,6 +82,8 @@ export interface PostPipeline {
   setNightBlend(value: number): void;
   setMeniscusState(state: MeniscusState): void;
   setTransitionDirector(td: TransitionDirector | null): void;
+  setTypographyPass(pass: TypographyPassLike | null): void;
+  setReplayOptics(active: boolean, slowMo01?: number): void;
   getGradedTarget(): THREE.WebGLRenderTarget;
   warmup(renderer: THREE.WebGLRenderer): void;
   dispose?(): void;
@@ -84,6 +98,8 @@ export interface PostPipelineLayers {
   meniscusPass?: MeniscusPassLike;
   /** Optional scene transition director. */
   transitionDirector?: TransitionDirector;
+  /** Optional post-dither crisp WebGL typography pass. */
+  typographyPass?: TypographyPassLike;
 }
 
 const FULLSCREEN_VERT = /* glsl */ `
@@ -107,6 +123,11 @@ uniform float uTime;
 `;
 
 const GLSL_HASH = /* glsl */ `
+float hash12(vec2 p){
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
 float hash13(vec3 p3){
   p3 = fract(p3 * 0.1031);
   p3 += dot(p3, p3.zyx + 31.32);
@@ -236,6 +257,7 @@ uniform float uExp, uBloom, uCon, uSat, uVig, uGrain, uCA, uHal;
 uniform float uNight, uBoost, uFlight, uPressure, uAirBrake, uDrift;
 uniform float uImpact, uFlash, uWarning, uBattle, uReduced;
 uniform float uSlamRing, uSlamAmp;
+uniform float uReplayOptics, uReplaySlowMo;
 uniform vec3 uLift, uGain;
 
 vec3 agx(vec3 v){
@@ -264,7 +286,8 @@ vec3 aces(vec3 x){
 void main(){
   float motion = 1.0 - uReduced;
   vec2 d = vUv - 0.5;
-  vec2 aspD = vec2(d.x * (uRes.x / max(uRes.y, 1.0)), d.y);
+  float aspect = uRes.x / max(uRes.y, 1.0);
+  vec2 aspD = vec2(d.x * aspect, d.y);
   float r = length(aspD);
   vec2 dir = r > 1e-4 ? aspD / r : vec2(0.0);
 
@@ -303,11 +326,42 @@ void main(){
     c = texture(tA, vUv).rgb;
   }
 
+  // Highlight replay optical peripheral bokeh-DOF blur (0 cost when uReplayOptics == 0)
+  if (uReplayOptics > 0.001 && motion > 0.01) {
+    float dofMask = smoothstep(0.22, 0.76, r) * uReplayOptics;
+    if (dofMask > 0.001) {
+      float dofRad = (0.0055 + 0.0045 * uReplaySlowMo) * dofMask;
+      float j = hash12(gl_FragCoord.xy) * 6.28318;
+      vec3 bAcc = c;
+      float bW = 1.0;
+      for (int i = 0; i < 8; i++) {
+        float f = (float(i) + 0.5) / 8.0;
+        float a = float(i) * 2.399963 + j;
+        vec2 off = vec2(cos(a) / aspect, sin(a)) * sqrt(f) * dofRad;
+        vec3 s = max(texture(tA, clamp(baseUv + off, 0.001, 0.999)).rgb, 0.0);
+        float hi = 1.0 + 1.6 * pow(clamp(luma(s), 0.0, 2.0), 2.0);
+        bAcc += s * hi;
+        bW += hi;
+      }
+      c = mix(c, bAcc / bW, smoothstep(0.0, 0.5, dofMask));
+    }
+  }
+
   c = max(c, 0.0);
 
   // 6-level Karis bloom + warm optical halation
   vec3 b = max(texture(tB, vUv).rgb, 0.0);
   c += b * uBloom * vec3(1.0 + uHal * 0.35, 1.0, 1.0 - uHal * 0.35);
+
+  // Highlight replay subtle horizontal anamorphic lens flare (0 cost when uReplayOptics == 0)
+  if (uReplayOptics > 0.001) {
+    vec3 streakL = max(texture(tB, clamp(vUv - vec2(0.045, 0.0), 0.001, 0.999)).rgb, 0.0);
+    vec3 streakR = max(texture(tB, clamp(vUv + vec2(0.045, 0.0), 0.001, 0.999)).rgb, 0.0);
+    vec3 streakFarL = max(texture(tB, clamp(vUv - vec2(0.11, 0.0), 0.001, 0.999)).rgb, 0.0);
+    vec3 streakFarR = max(texture(tB, clamp(vUv + vec2(0.11, 0.0), 0.001, 0.999)).rgb, 0.0);
+    float flareLuma = luma((streakL + streakR) * 0.35 + (streakFarL + streakFarR) * 0.15);
+    c += vec3(0.28, 0.66, 1.0) * flareLuma * (0.20 + 0.14 * uReplaySlowMo) * uReplayOptics * motion;
+  }
 
   // Subtle optical shockwave shimmer & air-brake peripheral refraction rim
   c += vec3(0.55, 0.92, 1.0) * max(0.0, ringEnv) * 0.22 * smoothstep(0.15, 0.65, r);
@@ -328,9 +382,13 @@ void main(){
   c = mix(vec3(luma(c)), c, uSat);
   c = c * uGain + uLift * (1.0 - c);
 
-  // Optical vignette + warning/flash overlays
-  float vigMask = smoothstep(0.25, 1.05, length(d * vec2(uRes.x / max(uRes.y, 1.0), 1.0) * 1.1));
+  // Optical vignette + replay 2.39:1 soft edge darkening + warning/flash overlays
+  float vigMask = smoothstep(0.25, 1.05, length(d * vec2(aspect, 1.0) * 1.1));
   c *= 1.0 - (uVig + uBoost * 0.06 + uDrift * 0.04) * vigMask;
+  if (uReplayOptics > 0.001) {
+    float cineEdge = smoothstep(0.36, 0.495, abs(d.y));
+    c *= 1.0 - cineEdge * (0.58 + 0.10 * uReplaySlowMo) * uReplayOptics;
+  }
   c = mix(c, vec3(1.0, 0.16, 0.42), uWarning * vigMask * 0.38);
   float flashMask = uFlash * (1.0 - smoothstep(0.15, 0.72, r)) * 0.26;
   c = mix(c, vec3(0.94, 0.99, 1.0), flashMask);
@@ -580,6 +638,8 @@ export function createPostPipeline(
     uReduced: reducedMotion,
     uSlamRing: 0.0,
     uSlamAmp: 0.0,
+    uReplayOptics: 0.0,
+    uReplaySlowMo: 0.0,
     uLift: new THREE.Vector3(0.002, 0.004, 0.008),
     uGain: new THREE.Vector3(1.02, 1.01, 0.99),
   });
@@ -590,6 +650,7 @@ export function createPostPipeline(
 
   let meniscusPass: MeniscusPassLike | null = layers.meniscusPass ?? null;
   let transitionDirector: TransitionDirector | null = layers.transitionDirector ?? null;
+  let typographyPass: TypographyPassLike | null = layers.typographyPass ?? null;
   let meniscusState: MeniscusState = { submersion: 0, wetLens: 0, wetElapsed: 0 };
   const resolvedMeniscusParams: MeniscusPassParams = {
     submersion: 0,
@@ -609,6 +670,9 @@ export function createPostPipeline(
   let slamRingRadius = 0;
   let slamRingAmp = 0;
   let slamRingSpeed = 2.6;
+  let replayOpticsActive = false;
+  let replayOpticsBlend = 0;
+  let replaySlowMo01 = 0;
 
   const savedClearColor = new THREE.Color();
   const savedViewport = new THREE.Vector4();
@@ -723,6 +787,8 @@ export function createPostPipeline(
       cu.uCA.value = impact * 0.018 + boost * 0.008 + flight * 0.005;
       cu.uSlamRing.value = slamRingRadius;
       cu.uSlamAmp.value = slamRingAmp;
+      cu.uReplayOptics.value = replayOpticsBlend;
+      cu.uReplaySlowMo.value = replaySlowMo01;
       compositePass.render(renderer, gradedTarget, dw, dh);
 
       let presentInputTex = gradedTarget.texture;
@@ -745,6 +811,7 @@ export function createPostPipeline(
           presentParked = true;
         }
         presentDitherPass.render(renderer, null, dw, dh);
+        typographyPass?.render(renderer, null, dw, dh);
         return gradedTarget.texture;
       }
 
@@ -753,6 +820,7 @@ export function createPostPipeline(
         presentParked = false;
       }
       presentDitherPass.render(renderer, presentTarget, dw, dh);
+      typographyPass?.render(renderer, presentTarget, dw, dh);
       return presentTarget.texture;
     } finally {
       renderer.setRenderTarget(prevTarget);
@@ -792,6 +860,12 @@ export function createPostPipeline(
         slamRingAmp = 0;
       }
 
+      const replayTarget = replayOpticsActive ? 1 : 0;
+      replayOpticsBlend += (replayTarget - replayOpticsBlend) * (1 - Math.exp(-8.5 * Math.max(0, dt)));
+      if (!replayOpticsActive && replayOpticsBlend < 0.002) {
+        replayOpticsBlend = 0;
+      }
+
       transitionDirector?.update(dt);
 
       const cu = compositePass.u;
@@ -804,6 +878,8 @@ export function createPostPipeline(
       cu.uFlash.value = flash;
       cu.uWarning.value = phase === 'defeated' ? Math.max(0.2, warning) : warning;
       cu.uBattle.value = battle;
+      cu.uReplayOptics.value = replayOpticsBlend;
+      cu.uReplaySlowMo.value = replaySlowMo01;
     },
     pulse(kind: ImpactPulse, strength = 1): void {
       const s = Math.max(0, Math.min(1.5, strength));
@@ -867,6 +943,13 @@ export function createPostPipeline(
       transitionDirector = td;
       td?.attachRenderer(renderer);
     },
+    setTypographyPass(pass: TypographyPassLike | null): void {
+      typographyPass = pass;
+    },
+    setReplayOptics(active: boolean, slowMo01 = 0): void {
+      replayOpticsActive = active;
+      replaySlowMo01 = Math.max(0, Math.min(1, slowMo01));
+    },
     getGradedTarget(): THREE.WebGLRenderTarget {
       return gradedTarget;
     },
@@ -888,6 +971,7 @@ export function createPostPipeline(
         }
         meniscusPass?.warmup?.(r);
         transitionDirector?.warmup(r);
+        typographyPass?.warmup?.(r);
       } finally {
         r.setRenderTarget(prevTarget);
         r.autoClear = prevAutoClear;

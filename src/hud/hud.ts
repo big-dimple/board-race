@@ -125,6 +125,10 @@ export class HUD {
     this.root.classList.toggle('team-hidden', !visible);
   }
 
+  setCinemaCountdown(active: boolean): void {
+    this.root.classList.toggle('cinema-countdown', active);
+  }
+
   setDuoSplit(visible: boolean): void {
     this.root.classList.toggle('duo-split', visible);
     this.duoSplit = visible;

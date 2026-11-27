@@ -19,6 +19,12 @@ import rockOgg from '../assets/audio/board-race-rock.ogg?url';
 import rockMp3 from '../assets/audio/board-race-rock.mp3?url';
 import { MAX_FLIGHT_CHARGES } from '../contracts';
 import { createHydroBank, type HydroAudioBank } from './hydroAudio';
+import {
+  createCinemaAudioBank,
+  TRANSITION_AUDIO_KINDS,
+  type CinemaAudioBank,
+  type TransitionAudioKind,
+} from './cinemaAudio';
 
 export type CountdownStartDisposition = 'played' | 'context_suspended' | 'muted' | 'unavailable';
 
@@ -89,6 +95,15 @@ export class GameAudio {
   private musicFilter: BiquadFilterNode | null = null;
   private submergeFilter: BiquadFilterNode | null = null;
   private hydroBank: HydroAudioBank | null = null;
+  private cinemaBank: CinemaAudioBank | null = null;
+  private flightReverbSend: GainNode | null = null;
+  private flightConvolver: ConvolverNode | null = null;
+  private flightReverbWet: GainNode | null = null;
+  private replaySlowMoFilter: BiquadFilterNode | null = null;
+  private replaySlowMoActive = false;
+  private lastTransitionGlobalAt = -Infinity;
+  private readonly lastTransitionByKind: Partial<Record<TransitionAudioKind, number>> = {};
+  private lastAirGustAt = -Infinity;
   private submersionDepth = 0;
   private lastHydroDiveAt = -Infinity;
   private lastHydroBreachAt = -Infinity;
@@ -442,6 +457,8 @@ export class GameAudio {
       limiterThresholdDb: LIMITER_THRESHOLD_DB,
       limiterRatio: LIMITER_RATIO,
       continuousAmbienceActive: false,
+      flightReverbSendGain: this.flightReverbSend?.gain.value ?? 0,
+      replaySlowMoActive: this.replaySlowMoActive,
       maxOneShots: this.maxOneShots,
       collisionEvents: this.collisionEvents,
       splashEvents: this.splashEvents,
@@ -733,6 +750,7 @@ export class GameAudio {
       if (active) {
         this.impactBurst(118, 42, 1, 0.28);
         this.duckMusic(0.64, 0.24);
+        this.playAirGust(0.42);
       }
       this.blip(active ? 740 : 420, t, active ? 0.22 : 0.09, active ? 0.19 : 0.08, 'triangle');
     }
@@ -751,6 +769,14 @@ export class GameAudio {
     if (this.engineGain) {
       const engineLevel = (0.08 + 0.24 * Math.max(0, this.lastThrottle)) * (active ? 0.72 : 1);
       this.engineGain.gain.setTargetAtTime(engineLevel, t, 0.12);
+    }
+    if (this.flightReverbSend) {
+      if (this.submersionDepth > 0.04) {
+        this.flightReverbSend.gain.setTargetAtTime(0, t, 0.012);
+      } else {
+        const targetSend = active ? this.flightClearance * 0.32 : 0;
+        this.flightReverbSend.gain.setTargetAtTime(targetSend, t, active ? 0.08 : 0.14);
+      }
     }
   }
 
@@ -868,6 +894,7 @@ export class GameAudio {
     if (!c) return;
     this.impactBurst(142 + index * 8, 76, 0.46 + index * 0.12, 0.14);
     this.blip(680 + index * 150, c.currentTime, 0.2, 0.18, 'square');
+    this.playAirGust(0.32 + Math.min(3, Math.max(0, index)) * 0.06);
     this.duckMusic(0.72, 0.14);
   }
 
@@ -1312,6 +1339,9 @@ export class GameAudio {
     if (!c || !f) return;
     const targetHz = 20000 * Math.pow(420 / 20000, d);
     f.frequency.setTargetAtTime(targetHz, c.currentTime, 0.045);
+    if (d > 0.04 && this.flightReverbSend) {
+      this.flightReverbSend.gain.setTargetAtTime(0, c.currentTime, 0.012);
+    }
   }
 
   /** Modal hydro splash boom + bubble cluster burst on camera/hull plunge. */
@@ -1327,6 +1357,9 @@ export class GameAudio {
     this.lastHydroDiveAt = t0;
     this.traceEvent('hydro-dive', s);
     this.duckMusic(0.76, 0.18);
+    if (this.flightReverbSend) {
+      this.flightReverbSend.gain.setTargetAtTime(0, t0, 0.01);
+    }
 
     const bank = (this.hydroBank ??= createHydroBank(c));
 
@@ -1381,6 +1414,81 @@ export class GameAudio {
     bubbles.connect(bubG);
     bubG.connect(bus);
     this.trackOneShot(bubbles, [bubG], t0 + 0.01, t0 + 0.01 + bank.bubbleBurst.duration + 0.02);
+  }
+
+  /**
+   * Play one of the 9 motivated procedural cinema transition foley cues
+   * (fold, tear, slam, flaps, line, portal-in, portal-out, wash, daybreak).
+   * Throttled cleanly and safe when AudioContext is suspended or locked.
+   */
+  playTransition(kind: string): void {
+    const c = this.ctx;
+    if (!c || c.state !== 'running') return;
+    if (this.settings.muted || this.settings.master <= 0 || this.settings.sfx <= 0) return;
+    const bus = this.eventBus ?? this.ambienceBus;
+    if (!bus) return;
+
+    const normalized = kind === 'portal' ? 'portal-in' : kind;
+    if (!(TRANSITION_AUDIO_KINDS as readonly string[]).includes(normalized)) return;
+    const resolved = normalized as TransitionAudioKind;
+
+    const t0 = c.currentTime;
+    if (t0 - this.lastTransitionGlobalAt < 0.14) return;
+    const lastKindAt = this.lastTransitionByKind[resolved] ?? -Infinity;
+    if (t0 - lastKindAt < 0.25) return;
+    if (this.activeOneShots >= this.maxOneShots) return;
+
+    this.lastTransitionGlobalAt = t0;
+    this.lastTransitionByKind[resolved] = t0;
+    this.traceEvent('transition-' + resolved, 1);
+
+    const bank = (this.cinemaBank ??= createCinemaAudioBank(c));
+    const buffer = bank.getCue(resolved);
+    const src = c.createBufferSource();
+    src.buffer = buffer;
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.46, t0);
+    src.connect(gain);
+    gain.connect(bus);
+    this.trackOneShot(src, [gain], t0, t0 + buffer.duration + 0.04);
+  }
+
+  /**
+   * Apply subtle cinema slow-motion lowpass/resonance modulation during
+   * highlight replay, restoring full-band clarity when active = false.
+   * Never alters musicFilter.frequency.
+   */
+  setReplaySlowMo(active: boolean): void {
+    this.replaySlowMoActive = active;
+    const c = this.ctx;
+    const flt = this.replaySlowMoFilter;
+    if (!c || !flt) return;
+    const t = c.currentTime;
+    flt.frequency.setTargetAtTime(active ? 2200 : 20000, t, active ? 0.09 : 0.12);
+    flt.Q.setTargetAtTime(active ? 2.2 : 0.7, t, active ? 0.09 : 0.12);
+  }
+
+  private playAirGust(strength = 0.45): void {
+    const c = this.ctx;
+    if (!c || c.state !== 'running' || !this.eventBus) return;
+    if (this.settings.muted || this.settings.master <= 0 || this.settings.sfx <= 0) return;
+    const t0 = c.currentTime;
+    if (t0 - this.lastAirGustAt < 0.22) return;
+    if (this.activeOneShots >= this.maxOneShots) return;
+    const s = clamp01(strength);
+    if (s <= 0.01) return;
+
+    this.lastAirGustAt = t0;
+    const bank = (this.cinemaBank ??= createCinemaAudioBank(c));
+    const buffer = bank.getCue('airGust');
+    const src = c.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = 0.96 + s * 0.12;
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.32 * s, t0);
+    src.connect(gain);
+    gain.connect(this.eventBus);
+    this.trackOneShot(src, [gain], t0, t0 + buffer.duration + 0.04);
   }
 
   /** Countdown tick stays restrained; GO fallback is deliberately one step louder. */
@@ -1711,10 +1819,16 @@ export class GameAudio {
     comp.ratio.value = LIMITER_RATIO;
     comp.attack.value = 0.002;
     comp.release.value = 0.18;
-    master.connect(safetyHp);
+    const replaySlowMoFilter = ctx.createBiquadFilter();
+    replaySlowMoFilter.type = 'lowpass';
+    replaySlowMoFilter.frequency.value = this.replaySlowMoActive ? 2200 : 20000;
+    replaySlowMoFilter.Q.value = this.replaySlowMoActive ? 2.2 : 0.7;
+    master.connect(replaySlowMoFilter);
+    replaySlowMoFilter.connect(safetyHp);
     safetyHp.connect(comp);
     comp.connect(ctx.destination);
     this.master = master;
+    this.replaySlowMoFilter = replaySlowMoFilter;
 
     const submergeFilter = ctx.createBiquadFilter();
     submergeFilter.type = 'lowpass';
@@ -1744,9 +1858,31 @@ export class GameAudio {
     eventBus.connect(master);
 
     this.hydroBank = createHydroBank(ctx);
+    const cinemaBank = createCinemaAudioBank(ctx);
+    this.cinemaBank = cinemaBank;
     this.ambienceBus = ambienceBus;
     this.vehicleBus = vehicleBus;
     this.eventBus = eventBus;
+
+    const flightReverbSend = ctx.createGain();
+    flightReverbSend.gain.value = 0;
+    const flightConvolver = ctx.createConvolver();
+    const flightReverbWet = ctx.createGain();
+    flightReverbWet.gain.value = 0.75;
+    vehicleBus.connect(flightReverbSend);
+    eventBus.connect(flightReverbSend);
+    flightReverbSend.connect(flightConvolver);
+    this.flightReverbSend = flightReverbSend;
+    this.flightConvolver = flightConvolver;
+    this.flightReverbWet = flightReverbWet;
+
+    cinemaBank.warmup((ir) => {
+      if (this.flightConvolver && this.flightReverbWet && this.master && this.ctx && this.ctx.state !== 'closed') {
+        this.flightConvolver.buffer = ir;
+        this.flightConvolver.connect(this.flightReverbWet);
+        this.flightReverbWet.connect(this.master);
+      }
+    });
 
     const music = new Audio();
     // Decode the local song ahead of time so the first READY gesture can fade

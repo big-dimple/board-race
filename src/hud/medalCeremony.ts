@@ -3,7 +3,28 @@ import machoMedalUrl from '../assets/achievements/macho-medal.webp';
 type MedalTier = 'ordinary' | 'excellent';
 
 const TAU = Math.PI * 2;
-const COLORS = ['#ffcf4a', '#55e7ff', '#ff3d7f', '#39ff88', '#f4feff'];
+
+interface MetallicRibbonSpark {
+  angle: number;
+  orbit: number;
+  reach: number;
+  length: number;
+  thickness: number;
+  speed: number;
+  phase: number;
+  cyan: boolean;
+}
+
+const MEDAL_SPARKS: readonly MetallicRibbonSpark[] = Array.from({ length: 28 }, (_, i) => ({
+  angle: i * 2.399963 + (i % 3) * 0.09,
+  orbit: 0.14 + (i % 6) * 0.045,
+  reach: 0.18 + (i % 7) * 0.055,
+  length: 0.028 + (i % 4) * 0.012,
+  thickness: 0.85 + (i % 3) * 0.4,
+  speed: 0.42 + (i % 5) * 0.07,
+  phase: (i * 0.193) % 1,
+  cyan: i % 5 === 0,
+}));
 
 /** One low-resolution canvas for the entire medal ceremony. */
 export class MedalCeremonyCanvas {
@@ -42,13 +63,17 @@ export class MedalCeremonyCanvas {
     ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
+    const [cx, cy] = this.focalCenter(w, h);
+    const scale = Math.min(w, h);
+    const isExcellent = tier === 'excellent';
+
     if (!this.reducedMotion) {
-      this.drawFireworks(elapsed, w, h);
-      this.drawConfetti(elapsed, w, h);
-      this.drawFirecrackerChains(elapsed, w, h);
+      this.drawOrbitalBackdrop(ctx, cx, cy, w, h, scale, elapsed, isExcellent);
+      this.drawRibbonSparks(ctx, cx, cy, scale, elapsed, isExcellent);
     } else {
-      this.drawStaticLaurel(w, h);
+      this.drawReducedBackdrop(ctx, cx, cy, scale, isExcellent);
     }
+
     if (this.medalArt) {
       this.medalArt.dataset.tier = tier;
     }
@@ -77,128 +102,200 @@ export class MedalCeremonyCanvas {
     this.canvas.height = Math.round(height * ratio);
   }
 
-  private drawFireworks(t: number, w: number, h: number): void {
-    const ctx = this.ctx;
-    const centers = [
-      [w * 0.16, h * 0.23, 0.05],
-      [w * 0.84, h * 0.19, 0.32],
-      [w * 0.08, h * 0.58, 0.62],
-      [w * 0.92, h * 0.55, 0.88],
-    ] as const;
-    for (let burst = 0; burst < centers.length; burst++) {
-      const [cx, cy, delay] = centers[burst];
-      const age = Math.max(0, (t - delay) % 1.45);
-      if (age > 1.05) continue;
-      const expansion = Math.min(1, age / 0.48);
-      const alpha = Math.max(0, 1 - age / 1.05);
-      for (let i = 0; i < 18; i++) {
-        const angle = (i / 18) * TAU + burst * 0.31;
-        const radius = (28 + (i % 4) * 9) * expansion;
-        const x = cx + Math.cos(angle) * radius;
-        const y = cy + Math.sin(angle) * radius + age * age * 16;
-        ctx.strokeStyle = colorAlpha(COLORS[(i + burst) % COLORS.length], alpha);
-        ctx.lineWidth = i % 3 === 0 ? 3 : 2;
-        ctx.beginPath();
-        ctx.moveTo(x - Math.cos(angle) * 8, y - Math.sin(angle) * 8);
-        ctx.lineTo(x + Math.cos(angle) * 5, y + Math.sin(angle) * 5);
-        ctx.stroke();
+  private focalCenter(w: number, h: number): [number, number] {
+    if (this.medalArt) {
+      const canvasRect = this.canvas.getBoundingClientRect();
+      const artRect = this.medalArt.getBoundingClientRect();
+      if (artRect.width > 8 && canvasRect.width > 8) {
+        return [
+          artRect.left - canvasRect.left + artRect.width * 0.5,
+          artRect.top - canvasRect.top + artRect.height * 0.5,
+        ];
       }
+      return [w < 600 && h > w ? w * 0.5 : w * 0.28, h * 0.5];
     }
+    return [w * 0.5, h * 0.42];
   }
 
-  private drawConfetti(t: number, w: number, h: number): void {
-    const ctx = this.ctx;
-    const count = w < 900 ? 78 : 150;
-    for (let i = 0; i < count; i++) {
-      const seed = fract(Math.sin(i * 91.17) * 43758.5453);
-      const side = i % 2 === 0 ? 1 : -1;
-      const lane = fract(seed * 7.13 + i * 0.37);
-      const x0 = side < 0 ? w * (0.03 + lane * 0.27) : w * (0.70 + lane * 0.27);
-      const speed = 50 + seed * 92;
-      const y = ((seed * h + t * speed) % (h + 50)) - 25;
-      const sway = Math.sin(t * (2.4 + seed * 2) + i) * (9 + seed * 15);
-      const x = x0 + sway;
-      const rot = t * (2.2 + seed * 5) + i;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(rot);
-      ctx.fillStyle = colorAlpha(COLORS[i % COLORS.length], 0.82);
-      if (i % 5 === 0) {
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 3, 8, 0, 0, TAU);
-        ctx.fill();
-      } else {
-        ctx.fillRect(-2, -6, 4, 12);
-      }
-      ctx.restore();
-    }
-  }
+  private drawOrbitalBackdrop(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    w: number,
+    h: number,
+    scale: number,
+    t: number,
+    isExcellent: boolean,
+  ): void {
+    const intro = Math.min(1, Math.max(0, t / 0.48));
+    const easeIntro = 1 - Math.pow(1 - intro, 2.2);
+    const radius = scale * (this.medalArt ? 0.25 : 0.28) * (0.84 + 0.16 * easeIntro);
 
-  private drawFirecrackerChains(t: number, w: number, h: number): void {
-    const ctx = this.ctx;
-    const compact = w < 900;
-    // The vertical chains frame a phone naturally, but at desktop width they
-    // read like two rulers. Fireworks and confetti already fill that space.
-    if (!compact) return;
-    for (const side of [-1, 1]) {
-      const x = side < 0
-        ? Math.max(22, w * 0.045)
-        : Math.min(w - 22, w * 0.955);
-      const top = h * 0.17;
-      const bottom = h * 0.78;
-      ctx.strokeStyle = '#ffcf4a';
-      ctx.lineWidth = 3;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Soft radial lens glow
+    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius * 2.1);
+    glow.addColorStop(0, `rgba(255,248,214,${(isExcellent ? 0.36 : 0.26) * easeIntro})`);
+    glow.addColorStop(0.32, `rgba(255,207,74,${(isExcellent ? 0.18 : 0.12) * easeIntro})`);
+    glow.addColorStop(0.68, `rgba(85,231,255,${0.06 * easeIntro})`);
+    glow.addColorStop(1, 'rgba(255,207,74,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle horizontal anamorphic lens flare
+    const flareW = Math.min(w * 0.48, radius * 2.5);
+    const flareH = Math.max(1.5, scale * 0.0055);
+    const flare = ctx.createLinearGradient(cx - flareW, cy, cx + flareW, cy);
+    flare.addColorStop(0, 'rgba(255,207,74,0)');
+    flare.addColorStop(0.35, `rgba(255,219,115,${0.20 * easeIntro})`);
+    flare.addColorStop(0.5, `rgba(255,252,232,${(isExcellent ? 0.48 : 0.34) * easeIntro})`);
+    flare.addColorStop(0.65, `rgba(85,231,255,${0.18 * easeIntro})`);
+    flare.addColorStop(1, 'rgba(85,231,255,0)');
+    ctx.fillStyle = flare;
+    ctx.fillRect(cx - flareW, cy - flareH * 0.5, flareW * 2, flareH);
+
+    // Primary brushed-gold orbital halo
+    this.drawBrushedRing(ctx, cx, cy, radius * 1.12, radius * 0.44, -0.22 + t * 0.16, 0.72 * easeIntro, scale, false);
+    this.drawBrushedRing(ctx, cx, cy, radius * 1.32, radius * 0.52, 0.28 - t * 0.12, 0.44 * easeIntro, scale, true);
+
+    // Hairline calibration circle
+    ctx.strokeStyle = `rgba(255,228,154,${0.22 * easeIntro})`;
+    ctx.lineWidth = Math.max(1, scale * 0.0014);
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 1.02, 0, TAU);
+    ctx.stroke();
+
+    // Expanding initial slam ripple
+    if (t < 0.75) {
+      const ripple = 1 - t / 0.75;
+      ctx.strokeStyle = `rgba(255,244,198,${ripple * 0.42})`;
+      ctx.lineWidth = Math.max(1.2, scale * 0.003 * ripple);
       ctx.beginPath();
-      ctx.moveTo(x, top);
-      ctx.lineTo(x, bottom);
+      ctx.arc(cx, cy, radius * (0.75 + (1 - ripple) * 1.35), 0, TAU);
       ctx.stroke();
-      const count = 8;
-      for (let i = 0; i < count; i++) {
-        const y = top + (i + 0.65) * (bottom - top) / count;
-        const pulse = 1 + Math.sin(t * 12 - i * 1.7) * 0.12;
-        ctx.save();
-        ctx.translate(x + side * (i % 2 ? 10 : -10), y);
-        ctx.rotate(side * 0.24);
-        ctx.scale(pulse, pulse);
-        ctx.fillStyle = '#ff3d7f';
-        ctx.strokeStyle = '#14122b';
-        ctx.lineWidth = 3;
-        const halfW = 7;
-        const halfH = 12;
-        ctx.fillRect(-halfW, -halfH, halfW * 2, halfH * 2);
-        ctx.strokeRect(-halfW, -halfH, halfW * 2, halfH * 2);
-        ctx.restore();
-      }
     }
+
+    ctx.restore();
   }
 
-  private drawStaticLaurel(w: number, h: number): void {
-    const ctx = this.ctx;
-    const cy = h * (h < 520 ? 0.3 : 0.34);
-    ctx.fillStyle = '#39ff88';
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 7; i++) {
-        const angle = -0.75 + i * 0.24;
-        const x = w * 0.5 + side * (90 + i * 8);
-        const y = cy + 44 - Math.sin(angle + 1) * 82;
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(side * angle);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 5, 13, 0, 0, TAU);
-        ctx.fill();
-        ctx.restore();
-      }
+  private drawBrushedRing(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    rot: number,
+    alpha: number,
+    scale: number,
+    cyanHint: boolean,
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+
+    const grad = ctx.createLinearGradient(-rx, 0, rx, 0);
+    if (cyanHint) {
+      grad.addColorStop(0, `rgba(85,231,255,${alpha * 0.14})`);
+      grad.addColorStop(0.5, `rgba(255,242,196,${alpha * 0.75})`);
+      grad.addColorStop(1, `rgba(85,231,255,${alpha * 0.42})`);
+    } else {
+      grad.addColorStop(0, `rgba(255,207,74,${alpha * 0.16})`);
+      grad.addColorStop(0.5, `rgba(255,248,214,${alpha})`);
+      grad.addColorStop(1, `rgba(255,207,74,${alpha * 0.24})`);
     }
+
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = Math.max(1.2, scale * 0.0022);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, TAU);
+    ctx.stroke();
+
+    ctx.fillStyle = `rgba(255,253,240,${alpha * 0.88})`;
+    ctx.beginPath();
+    ctx.arc(rx, 0, Math.max(1.4, scale * 0.0028), 0, TAU);
+    ctx.fill();
+
+    ctx.restore();
   }
 
+  private drawRibbonSparks(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scale: number,
+    t: number,
+    isExcellent: boolean,
+  ): void {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    const count = isExcellent ? MEDAL_SPARKS.length : 18;
+
+    for (let i = 0; i < count; i++) {
+      const sp = MEDAL_SPARKS[i];
+      const cycle = (t * sp.speed + sp.phase) % 1;
+      const alpha = Math.sin(cycle * Math.PI) * (isExcellent ? 0.68 : 0.5);
+      if (alpha <= 0.02) continue;
+
+      const angle = sp.angle + t * 0.08;
+      const dist = scale * (sp.orbit + sp.reach * Math.pow(cycle, 0.75));
+      const x = cx + Math.cos(angle) * dist;
+      const y = cy + Math.sin(angle) * dist * 0.76;
+      const len = scale * sp.length * (0.45 + 0.55 * Math.sin(cycle * Math.PI));
+
+      const tx = Math.cos(angle);
+      const ty = Math.sin(angle) * 0.76;
+      const invLen = 1 / (Math.hypot(tx, ty) || 1);
+      const ux = tx * invLen;
+      const uy = ty * invLen;
+
+      const x0 = x - ux * len * 0.65;
+      const y0 = y - uy * len * 0.65;
+      const x1 = x + ux * len * 0.35;
+      const y1 = y + uy * len * 0.35;
+
+      const g = ctx.createLinearGradient(x0, y0, x1, y1);
+      if (sp.cyan) {
+        g.addColorStop(0, 'rgba(85,231,255,0)');
+        g.addColorStop(1, `rgba(170,245,255,${alpha})`);
+      } else {
+        g.addColorStop(0, 'rgba(255,207,74,0)');
+        g.addColorStop(1, `rgba(255,236,162,${alpha})`);
+      }
+      ctx.strokeStyle = g;
+      ctx.lineWidth = sp.thickness;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawReducedBackdrop(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scale: number,
+    isExcellent: boolean,
+  ): void {
+    const radius = scale * (this.medalArt ? 0.25 : 0.28);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius * 1.7);
+    glow.addColorStop(0, `rgba(255,248,214,${isExcellent ? 0.28 : 0.2})`);
+    glow.addColorStop(0.45, 'rgba(255,207,74,0.1)');
+    glow.addColorStop(1, 'rgba(255,207,74,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 1.7, 0, TAU);
+    ctx.fill();
+
+    this.drawBrushedRing(ctx, cx, cy, radius * 1.12, radius * 0.44, -0.22, 0.62, scale, false);
+    this.drawBrushedRing(ctx, cx, cy, radius * 1.3, radius * 0.5, 0.28, 0.36, scale, true);
+    ctx.restore();
+  }
 }
-
-const fract = (value: number): number => value - Math.floor(value);
-
-const colorAlpha = (hex: string, alpha: number): string => {
-  const r = Number.parseInt(hex.slice(1, 3), 16);
-  const g = Number.parseInt(hex.slice(3, 5), 16);
-  const b = Number.parseInt(hex.slice(5, 7), 16);
-  return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, alpha))})`;
-};

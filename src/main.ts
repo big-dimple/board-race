@@ -41,6 +41,8 @@ import { Sky } from './cel/sky';
 import { VISIBLE_SUN_DIR, setPlayerWetness, setToonOceanField, setToonTime } from './cel/toonMaterial';
 import { createPostPipeline } from './cel/postPipeline';
 import { TransitionDirector } from './cel/transitions';
+import { HdrCelebrationSystem } from './cel/hdrCelebration';
+import { CinemaTypography } from './cel/cinemaTypography';
 import { SplitScreenRenderer } from './core/splitScreenRenderer';
 import { Boat } from './game/boat';
 import { JetTrailSystem } from './game/jetTrail';
@@ -128,6 +130,7 @@ import { deriveAbilityHudState } from './core/abilityTelemetry';
 
 const params = new URLSearchParams(location.search);
 const HARNESS = import.meta.env.DEV && params.has('harness');
+document.body.classList.toggle('harness-mode', HARNESS);
 let harnessDisablePortraitRoutePreview = false;
 const DESKTOP_DRIVER_STAGE = window.matchMedia('(pointer: fine) and (min-width: 1366px) and (min-height: 768px)');
 const MOBILE_DEVICE = params.has('mobile') || navigator.maxTouchPoints > 0 ||
@@ -190,6 +193,11 @@ duoRightMeniscusPass.setOceanField(oceanField);
 
 const transitionDirector = new TransitionDirector();
 transitionDirector.attachRenderer(stage.renderer);
+
+const hdrCelebration = new HdrCelebrationSystem();
+stage.scene.add(hdrCelebration.object);
+
+const cinemaTypography = new CinemaTypography();
 
 sky.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
 ocean.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
@@ -283,6 +291,8 @@ honorTargets.warmup(stage.renderer);
 oceanField.warmup(stage.renderer);
 oceanField.update(stage.renderer, 0, timeOfDayManager.blend, 0);
 underwaterWorld.warmup(stage.renderer, stage.camera);
+hdrCelebration.warmup(stage.renderer);
+cinemaTypography.warmup(stage.renderer);
 const singlePlayerMissiles = new SinglePlayerMissilesSystem(
   course,
   (msg, title, source) => hud.showTransientNotice(msg, title, 'center', undefined, source),
@@ -359,6 +369,7 @@ window.addEventListener('keydown', () => {
 window.addEventListener('pointerdown', () => {
   audio.resume();
   audio.startReadyMusic();
+  if (transitionDirector.active) transitionDirector.accelerate();
 }, { passive: true });
 
 const hudLayer = document.createElement('div');
@@ -392,6 +403,7 @@ const hud = new HUD(
     ? !drivingCoach.progress.mastery.extendedFlight
     : !drivingCoach.progress.mastery.launched,
 );
+hud.setCinemaCountdown(true);
 const mixer = new MixerControls(app, audio);
 const tower = new RaceTower(hudLayer);
 // Decode the driver portraits during boot so the first radio notice never
@@ -498,6 +510,25 @@ const expansionGallery = new ExpansionGallery(
       else finale.focusPrimary();
     }
   },
+  {
+    onOpen: () => {
+      if (!HARNESS) {
+        transitionDirector.start('tear', pipeline.getGradedTarget());
+        audio.playTransition('tear');
+      }
+    },
+    onClose: () => {
+      if (!HARNESS) {
+        transitionDirector.start('portal-out', pipeline.getGradedTarget());
+        audio.playTransition('portal-out');
+      }
+    },
+    onPageFlip: () => {
+      if (!HARNESS) {
+        audio.playTransition('tear');
+      }
+    },
+  },
 );
 
 const input = new Input();
@@ -544,6 +575,7 @@ const pipeline = createPostPipeline(
     energyLayer: LAYER_GUIDE_LEFT + 2,
     meniscusPass,
     transitionDirector,
+    typographyPass: cinemaTypography,
   },
 );
 pipeline.warmup(stage.renderer);
@@ -735,11 +767,17 @@ const race = new Race(course, boats, {
   countdownTick: (n) => {
     audio.countdownStage(n);
     audio.countdownBeep(false);
+    const stageIdx = Math.max(1, Math.min(3, 4 - n)) as 1 | 2 | 3;
+    course.setCountdownLights(stageIdx);
+    const label = n >= 3 ? '3' : n === 2 ? '2' : '1';
+    cinemaTypography.triggerCountdownBeat(label);
   },
   go: (resuming) => {
     audio.setScene('racing');
     const signaled = audio.startSignal() === 'played';
     if (!signaled) audio.countdownBeep(true);
+    course.setCountdownLights(4);
+    cinemaTypography.triggerCountdownBeat('GO!');
     cameraRig.mode = 'chase';
     if (isDuoMode()) {
       teamLeftCameraRig.mode = 'chase';
@@ -879,6 +917,11 @@ function syncEnvironmentTimeOfDay(tod = timeOfDayManager.current, blend = timeOf
 
 function syncWaterAndAtmosphere(dt: number, t: number, focus: Boat, cameraPos: THREE.Vector3): void {
   oceanField.update(stage.renderer, t, timeOfDayManager.blend, currentOpeningIntensity);
+  hdrCelebration.update(dt, t, focus.state.position);
+  cinemaTypography.update(dt);
+  if (race.phase === 'racing' && race.raceTime > 2.2) {
+    course.setCountdownLights(0);
+  }
   setToonTime(t);
   setPlayerWetness(focus.visualWetness);
 
@@ -905,6 +948,11 @@ function syncWaterAndAtmosphere(dt: number, t: number, focus: Boat, cameraPos: T
 function queueFreshStart(): void {
   if (race.phase !== 'ready' || freshStartPending) return;
   freshStartPending = true;
+  if (!HARNESS) {
+    transitionDirector.start('fold', pipeline.getGradedTarget());
+    audio.playTransition('fold');
+  }
+  cinemaTypography.triggerOpeningTitle('WORLD HYDRO LEAGUE', 'DEEP-DIVE LAUNCH');
   // The authored opening is already the active run's immersive phase. This
   // keeps a rejected desktop fullscreen request recoverable while the
   // presentation is still holding input before the countdown.
@@ -961,6 +1009,10 @@ function syncDrivingCoachUi(): void {
 }
 
 function enterIndependentCompetition(): void {
+  if (!HARNESS && appMode === 'front-door') {
+    transitionDirector.start('portal-in', pipeline.getGradedTarget());
+    audio.playTransition('portal-in');
+  }
   teamExpedition.stop();
   course.setTeamPresentation(false);
   localInput.reset();
@@ -991,6 +1043,10 @@ function enterIndependentCompetition(): void {
 /** Start a competitive local double race on the same six-racer simulation. */
 function startDuoRace(selection: DuoSelection): void {
   if (race.phase !== 'ready') return;
+  if (!HARNESS) {
+    transitionDirector.start('portal-in', pipeline.getGradedTarget());
+    audio.playTransition('portal-in');
+  }
   // The archived expedition can leave its station visuals armed after a
   // back-navigation. A dual race owns the normal six-racer simulation, then
   // renders it through the two dedicated left/right cameras below.
@@ -1381,6 +1437,8 @@ function startFreshCountdown(): void {
 
 function startResumeCountdown(): void {
   if (!race.startResumeCountdown()) return;
+  hdrCelebration.clear();
+  cinemaTypography.clear();
   immersive.setPhase('active');
   input.clearTransient();
   gamepadInput.clearTransient();
@@ -1398,7 +1456,10 @@ function startResumeCountdown(): void {
 /** Resume the same run after the accolade wall without resetting flight progress. */
 function startNextRaceRound(): void {
   if (!race.startFinalContinueCountdown()) return;
-  if (!HARNESS) transitionDirector.start('daybreak', pipeline.getGradedTarget());
+  if (!HARNESS) {
+    transitionDirector.start('daybreak', pipeline.getGradedTarget());
+    audio.playTransition('daybreak');
+  }
   timeOfDayManager.nextRound(true);
   syncEnvironmentTimeOfDay();
   // The result wall is a round boundary. Persisted records stay cumulative,
@@ -1497,12 +1558,14 @@ function skipFinaleExtras(): void {
 
 function openExpansionGallery(): void {
   if (!finalePresentation || finaleElapsed < FINALE_MIN_READ_S) return;
+  cinemaTypography.clear();
   mobileInput.setOverlayHidden(true);
   expansionGallery.show(0);
 }
 
 function openMedalGallery(): void {
   if (race.phase !== 'medal' || expansionGallery.visible()) return;
+  cinemaTypography.clear();
   mobileInput.setOverlayHidden(true);
   expansionGallery.show(0);
 }
@@ -1557,6 +1620,16 @@ async function createFinaleCapture(): Promise<void> {
 function startMedalCeremony(tier: Exclude<ChallengeTier, 'unqualified'>, medals: number, best: number, source: 'qualification' | 'finale' = 'qualification'): void {
   medalCeremonySource = source;
   if (!race.beginMedalCeremony()) return;
+  if (!HARNESS) {
+    transitionDirector.start('slam', pipeline.getGradedTarget());
+    audio.playTransition('slam');
+  }
+  hdrCelebration.trigger(tier, primaryBoat().state.position);
+  cinemaTypography.triggerMilestone(
+    tier === 'excellent' ? 'EXCELLENT RUN' : 'MACHO MEDAL',
+    `${Math.max(3, best)} FLIGHTS CLEARED`,
+    'gold',
+  );
   medalElapsed = 0;
   retryLessonFrozenT = worldTime;
   input.clearTransient();
@@ -1621,6 +1694,13 @@ function completeRetryLesson(): void {
 }
 
 function startHighlightVideoReplay(): void {
+  cinemaTypography.clear();
+  if (!HARNESS) {
+    transitionDirector.start('line', pipeline.getGradedTarget());
+    audio.playTransition('line');
+  }
+  pipeline.setReplayOptics(true, 0);
+  audio.setReplaySlowMo(false);
   const clip = highlightRecorder.getBestClip(race.raceTime + DEFEAT_FREEZE_S);
   highlightDirector.start(clip);
   const sample = highlightRecorder.sampleAt(
@@ -1670,7 +1750,12 @@ function startHighlightVideoReplay(): void {
 
 function completeHighlightVideo(): void {
   if (!highlightReplayActive) return;
-  if (!HARNESS) transitionDirector.start('portal-in', pipeline.getGradedTarget());
+  if (!HARNESS) {
+    transitionDirector.start('portal-out', pipeline.getGradedTarget());
+    audio.playTransition('portal-out');
+  }
+  pipeline.setReplayOptics(false, 0);
+  audio.setReplaySlowMo(false);
   highlightDirector.stop();
   highlightVideo.hide();
   stage.setPresentationRatioOverride(null);
@@ -1729,6 +1814,8 @@ function updateHighlightVideoPresentation(dt: number): void {
     highlightReplayQuat,
     sample.speed,
   );
+  pipeline.setReplayOptics(true, state.slowMoActive ? 1 : 0);
+  audio.setReplaySlowMo(state.slowMoActive);
   highlightVideo.update(state, dt);
   syncWaterAndAtmosphere(dt, presentationTime, boats[0], stage.camera.position);
   ocean.update(presentationTime, stage.camera.position);
@@ -1784,6 +1871,9 @@ function updateFrozenPresentation(dt: number, phase = race.phase, finalPresentat
     // their driving pose. Keep breathing and secondary motion running through
     // the finale presentation; the finish is sold by the camera and the HUD.
     for (let i = 0; i < boats.length; i++) riders[i].update(dt, boats[i].state, presentationTime);
+  } else {
+    hdrCelebration.update(dt, retryLessonFrozenT, focusBoat.state.position);
+    cinemaTypography.update(dt);
   }
   pipeline.update(dt, finalPresentation ? presentationTime : retryLessonFrozenT, frozen, phase);
   hud.update(dt, race, focusBoat, boats);
@@ -1798,7 +1888,13 @@ function resetRace(): void {
   }
   if (!HARNESS && wasActiveRun) {
     transitionDirector.start('wash', pipeline.getGradedTarget());
+    audio.playTransition('wash');
   }
+  course.setCountdownLights(0);
+  hdrCelebration.clear();
+  cinemaTypography.clear();
+  pipeline.setReplayOptics(false, 0);
+  audio.setReplaySlowMo(false);
   harnessCameraOverride = null;
   freshStartPending = false;
   currentOpeningIntensity = 0;
@@ -2271,6 +2367,11 @@ function presentHonorHits(hits: readonly HonorHit[]): void {
 
 function showHonorReview(autoEntered = false): void {
   if (honorsSettled) return;
+  cinemaTypography.clear();
+  if (!HARNESS) {
+    transitionDirector.start('flaps', pipeline.getGradedTarget());
+    audio.playTransition('flaps');
+  }
   // The result wall owns every touch until retry, return or continuation.
   mobileInput.setOverlayHidden(true);
   mobileInput.setControlPhase('inactive');
@@ -2353,6 +2454,12 @@ function showHonorReview(autoEntered = false): void {
 function beginFinalePresentation(): void {
   const result = race.challengeResult;
   if (!result) return;
+  if (!HARNESS) {
+    transitionDirector.start('slam', pipeline.getGradedTarget());
+    audio.playTransition('slam');
+  }
+  hdrCelebration.trigger('finale', primaryBoat().state.position);
+  cinemaTypography.triggerMilestone('SEVEN FLIGHTS', 'FINAL STATION CROSSED', 'gold');
   cameraRig.finishKick();
   pipeline.pulse('finish', 1.35);
   result.ordinaryNew = ordinaryNewThisRun;
@@ -2794,6 +2901,8 @@ function step(dt: number, _t: number, present: boolean): void {
       isDuoMode() ? duoInteractions.getAllActiveMissiles() : singlePlayerMissiles.getAllActiveMissiles(),
     );
 
+    hdrCelebration.update(dt, worldTime, primaryBoat().state.position);
+    cinemaTypography.update(dt);
     updateRaceCamera(dt, worldTime, primaryBoat());
     applyHarnessCameraOverride();
     ocean.update(worldTime, stage.camera.position);
@@ -3739,7 +3848,14 @@ function renderTeamSplit(): void {
   sky.update(worldTime, teamRightCamera.position);
   const right = teamRightPipeline.renderToTexture();
 
-  splitScreen.render(left, right);
+  if (transitionDirector.active) {
+    const compositeTarget = pipeline.getGradedTarget();
+    splitScreen.render(left, right, compositeTarget);
+    transitionDirector.render(stage.renderer, compositeTarget.texture, null);
+  } else {
+    splitScreen.render(left, right, null);
+  }
+  cinemaTypography.render(stage.renderer, null, drawing.x, drawing.y);
   course.activateGuidanceView(leftGuideOwner, worldTime);
   ocean.uniforms.uDepthTex.value = prePass.depthTexture;
 }
@@ -5653,6 +5769,15 @@ const CLEAN_EVIDENCE_SCENARIOS = new Set([
   'cockpit-pov',
   'transition-wash',
   'transition-daybreak',
+  'start-gantry-hero',
+  'countdown-bokeh',
+  'transition-fold',
+  'transition-line',
+  'transition-slam',
+  'transition-flaps',
+  'transition-tear',
+  'transition-portal-out',
+  'finale-hdr-slam',
 ]);
 
 function setHarnessEvidenceUiHidden(hidden: boolean): void {
@@ -6705,6 +6830,92 @@ function scenario(name: string): void {
       timeOfDayManager.setOverride('day', true);
       syncEnvironmentTimeOfDay('day', 0.0);
       loop.advance(1.02);
+      break;
+    case "start-gantry-hero":
+      advanceUntil(() => race.phase === "racing", 8);
+      course.setCountdownLights(4);
+      loop.advance(0.35);
+      harnessCameraOverride = {
+        target: boats[0].object,
+        offset: [4.2, 2.6, -13.5],
+        lookAt: [0, 3.8, 18.0],
+        fov: 54,
+      };
+      break;
+    case "countdown-bokeh":
+      loop.advance(1.35);
+      course.setCountdownLights(2);
+      cinemaTypography.triggerCountdownBeat('2');
+      loop.advance(0.22);
+      break;
+    case "transition-fold":
+      loop.advance(1.2);
+      render();
+      transitionDirector.start('fold', pipeline.getGradedTarget());
+      currentOpeningIntensity = 1;
+      openingShowcase.start(OPENING_SHOWCASE_S);
+      cameraRig.startShowcase(OPENING_SHOWCASE_S);
+      ocean.setOpeningIntensity(1);
+      sky.setOpeningIntensity(1);
+      loop.advance(0.82);
+      break;
+    case "transition-line":
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.95 });
+      loop.advance(3.6);
+      render();
+      transitionDirector.start('line', pipeline.getGradedTarget());
+      pipeline.setReplayOptics(true, 1);
+      loop.advance(0.62);
+      break;
+    case "transition-slam":
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.95 });
+      loop.advance(3.2);
+      render();
+      transitionDirector.start('slam', pipeline.getGradedTarget());
+      hdrCelebration.trigger('finale', boats[0].state.position);
+      loop.advance(0.52);
+      break;
+    case "transition-flaps":
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.9 });
+      loop.advance(3.4);
+      render();
+      transitionDirector.start('flaps', pipeline.getGradedTarget());
+      timeOfDayManager.setOverride('night', true);
+      syncEnvironmentTimeOfDay('night', 1.0);
+      loop.advance(0.46);
+      break;
+    case "transition-tear":
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.9 });
+      loop.advance(3.4);
+      render();
+      transitionDirector.start('tear', pipeline.getGradedTarget());
+      timeOfDayManager.setOverride('night', true);
+      syncEnvironmentTimeOfDay('night', 1.0);
+      loop.advance(0.84);
+      break;
+    case "transition-portal-out":
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.95 });
+      loop.advance(3.6);
+      render();
+      transitionDirector.start('portal-out', pipeline.getGradedTarget());
+      loop.advance(0.48);
+      break;
+    case "finale-hdr-slam":
+      armHarnessFinale();
+      loop.advance(FINALE_MIN_READ_S + 0.5);
+      hdrCelebration.trigger('finale', boats[0].state.position);
+      cinemaTypography.triggerMilestone('SEVEN FLIGHTS', 'CHAMPIONSHIP SEALED', 'gold');
+      loop.advance(0.28);
+      break;
+    case "expansion-dossier":
+      armHarnessFinale();
+      loop.advance(FINALE_MIN_READ_S + 0.5);
+      openExpansionGallery();
       break;
     default:
       throw new Error(`unknown scenario: ${name}`);

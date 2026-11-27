@@ -70,3 +70,9 @@
   - **多尺度海浪与水体物理**：`OceanField` 预烘焙 `tN`（6-oct fBm + 三层 Worley 泡沫蕾丝）、`tA`（28 波 46m Gerstner 高度/斜率/Jacobian）、`tB`（34 波 5.7m 毛细涟漪）与 `tCau`（折射聚焦焦散网格）；`ocean.ts` 双面渲染保留 `waves.ts` (`WAVES_GLSL`) 与非翻转 `prePass.depthTexture` 船首泡沫领口一致，叠加 Schlick 菲涅耳天光反射、波峰翠绿次表面散射、落水冲击波环及水下底面（`!gl_FrontFacing`）斯涅尔窗口全内反射。
   - **高飞落水分水线入水 & 车手第一人称视角**：`UnderwaterWorld`、`MeniscusPass`（GLSL3 三层弯月面折射 + 半分辨率体积光柱 + `GLSL_WATER_GLASS` 顺风排水滴，零水下时 2×2 显存休眠）与 `ChaseCamera` 实现追尾入水半屏分水线（约 45%–58% 视口展现水下青碧焦散海底、摇曳海草、礁石与3D气泡，上方保留地平线与下个门柱）、浮起甩水湿屏及落水 3.5 秒船体 `uWetness` 湿润高光；同时提供 `KeyV` 与 SOUND 设置抽屉内的追尾 / 第一人称头盔视角（`cockpit`）即时切换。开场展示同步改为从水下第 0 幕破水而出直入领航旗舰。
   - **Linear HDR 后处理、转场与水声**：全管线升级为 `HalfFloatType` Linear HDR + Sobel 线性墨线合成 + 6/4 级 Karis Bloom + 暖光晕 + 光学外周暗角色散 + `agx()`（日）/ `aces()`（夜）色调映射 + 三角时空抖动（`src/cel/postPipeline.ts`）；新增 `TransitionDirector`（`wash` / `daybreak` / `slam` / `portal-in`，非激活时全部 RT 2×2 休眠）与抗锯齿光学玻璃分屏分割条；新增 48 kHz 纯程序化 `HydroAudio` 水花/气泡/破水音效及下游 20 kHz → 420 Hz 浸水低通滤波（不修改原有音乐 `musicFilterHz` 与 `continuousAmbienceActive: false` 契约）。
+- 2026-11-27 导演五刀全域电影感重构（Phase 2）：
+  - **全套 10 种物理/光学 GLSL3 转场**：`portal-in`、`fold`（8 折面纸飞机 + 1024² 阴影）、`line`（3 段狭缝扫描 + 3 谐波振动弦）、`portal-out`、`slam`（冲击波纤维）、`flaps`（12 行机械翻页钟）、`tear`（120×96 3D 卷曲撕纸 + 46 碎屑）、`wash`、`daybreak`、`fade`；绑定全流程场景边界，非激活时内部 RT 全部 `2×2` 休眠，支持任意键 `3.5×` 极速跳过。
+  - **赛道与庆典去积木化**：碳纤空气动力学 `START` 龙门（0 `CanvasTexture`，实例化字形与方格旗 + 5 联 `3-2-1-GO` 倒计时灯组）、流体光学丝带（波谷气囊 + 水流光丝）、3D `HdrCelebrationSystem`（冲击波/火花/双光柱）与金属光效 2D 庆典画布。
+  - **28-tap Vogel 散景 WebGL 电影字幕**：`CinemaTypography` 实例字形图集与光条，驱动开场破水标题、`3/2/1/GO!`、`MACHO MEDAL` 与 `SEVEN FLIGHTS` 全息主标题。
+  - **48 kHz 拟音 + 飞行大厅混响**：`CinemaAudioBank` 合成全 9 类转场拟音 + 升空风声 + `2.2s` 立体声混响 IR，叠加慢动作回放低通调制，保持 `continuousAmbienceActive: false` 与原 `musicFilterHz`。
+  - **机密图鉴档案 & 赛事转播级回放**：`ExpansionGallery` 2.5D 指针视差倾斜 + 7 生态粒子场 + 档案标牌；`HighlightVideo` 去除表情符号，升级为 `REC 4K 60FPS · HDR` 转播取景框并联动 `PostPipeline.setReplayOptics()` 景深晕影。
