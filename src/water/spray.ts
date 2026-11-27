@@ -1,12 +1,18 @@
 /**
- * Shared water spray. Droplets and landing volumes are dense, allocation-free
- * instance pools: idle effects submit no instances and update no dead slots.
+ * Shared water spray (Linear HDR). Droplets and landing volumes are dense,
+ * allocation-free instance pools: idle effects submit no instances and update
+ * no dead slots. Catches sunlit/moonlit rim light and optional OceanField
+ * Worley foam lace.
  */
 
 import * as THREE from 'three';
 import type { ISpray } from '../contracts';
 import type { RenderQualityMode } from '../core/stage';
+import { PALETTE } from '../core/palette';
+import { NIGHT_PALETTE } from '../core/nightPalette';
+import type { TimeOfDay } from '../core/timeOfDay';
 import { waterHeight } from './waves';
+import type { OceanField } from './oceanField';
 
 const GRAVITY = 14;
 const DRAG = 1.15;
@@ -49,11 +55,14 @@ attribute float aAspect;
 
 varying vec2 vUv;
 varying float vShade;
+varying vec3 vViewDir;
 
 void main() {
   vUv = uv;
   vShade = aShade;
-  vec4 center = viewMatrix * modelMatrix * vec4(aPos, 1.0);
+  vec4 worldPos = modelMatrix * vec4(aPos, 1.0);
+  vViewDir = normalize(worldPos.xyz - cameraPosition);
+  vec4 center = viewMatrix * worldPos;
   vec2 travel = (mat3(viewMatrix * modelMatrix) * aVelocity).xy;
   vec2 along = length(travel) > 0.01 ? normalize(travel) : vec2(0.0, 1.0);
   vec2 across = vec2(along.y, -along.x);
@@ -63,8 +72,16 @@ void main() {
 `;
 
 const DROPLET_FRAG = /* glsl */ `
+uniform vec3 uSunDir;
+uniform float uNightBlend;
+
 varying vec2 vUv;
 varying float vShade;
+varying vec3 vViewDir;
+
+vec3 toLin(vec3 c) {
+  return pow(max(c, 0.0), vec3(2.2));
+}
 
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
@@ -72,13 +89,24 @@ void main() {
   float d = length(vec2(p.x / taper, p.y));
   float alpha = 1.0 - smoothstep(0.76, 1.0, d);
   float core = 1.0 - smoothstep(0.18, 0.72, d);
-  vec3 foam = vec3(0.91, 0.98, 1.0);
-  vec3 water = vec3(0.34, 0.79, 0.94);
+
+  vec3 foamDay = toLin(vec3(0.91, 0.98, 1.0));
+  vec3 waterDay = toLin(vec3(0.34, 0.79, 0.94));
+  vec3 foamNight = toLin(vec3(0.45, 0.92, 0.90));
+  vec3 waterNight = toLin(vec3(0.12, 0.36, 0.52));
+
+  vec3 foam = mix(foamDay, foamNight, uNightBlend);
+  vec3 water = mix(waterDay, waterNight, uNightBlend);
   vec3 col = mix(water, foam, 0.68 + core * 0.32);
+
+  // Sunlit / moonlit forward scattering rim
+  float sunBack = pow(max(dot(normalize(vViewDir), normalize(uSunDir)), 0.0), 4.0);
+  vec3 rimTint = mix(vec3(1.55, 1.12, 0.58), vec3(0.42, 0.76, 1.10), uNightBlend);
+  col += rimTint * sunBack * (0.28 + 0.45 * (1.0 - core));
+
   if (vShade > 1.5) col *= 0.7;
   else if (vShade > 0.5) col *= 0.86;
   gl_FragColor = vec4(col, alpha * 0.95);
-  #include <colorspace_fragment>
 }
 `;
 
@@ -104,9 +132,6 @@ function buildLandingVolumeGeometry(): THREE.BufferGeometry {
     return index;
   };
 
-  // A shallow rear half-crown gives the impact one readable contact shape.
-  // Four radial rows form a curved wall with a narrow foam ridge instead of
-  // a flat translucent fan.
   const crownSegments = 28;
   const crownRows = [
     { radius: 0.28, height: 0.035, edge: 0.12, crest: 0 },
@@ -144,8 +169,6 @@ function buildLandingVolumeGeometry(): THREE.BufferGeometry {
     }
   }
 
-  // The chine plumes are slim arcing ribbons. Their mirrored authored shape
-  // reads as spray from the chase camera while retaining depth at 3/4 angles.
   for (const side of [-1, 1]) {
     const plumeSegments = 12;
     const plumeGrid: number[][] = [];
@@ -202,6 +225,7 @@ varying float vHeight;
 varying float vCrest;
 varying vec2 vFlowCoord;
 varying float vAge;
+varying vec3 vViewDir;
 
 void main() {
   float age = clamp(aAge, 0.0, 1.0);
@@ -223,37 +247,52 @@ void main() {
     local.z -= age * (0.28 + aStrength * 0.22);
     local.y -= max(0.0, age - 0.4) * max(0.0, age - 0.4) * 1.7;
   }
-  // Pattern and edge masks stay in authored splash space so instance scale
-  // enlarges the whole event instead of being cancelled by a fixed rim mask.
   vFlowCoord = local.xz;
   local *= aScale;
 
   vec2 worldXZ = aOrigin.xz + aRight * local.x + aForward * local.z;
   vec3 world = vec3(worldXZ.x, aOrigin.y + local.y, worldXZ.y);
+  vec4 wp = modelMatrix * vec4(world, 1.0);
+  vViewDir = normalize(wp.xyz - cameraPosition);
   vPart = aPart;
   vHeight = clamp(local.y / max(0.1, aScale * 2.2), 0.0, 1.0);
   vCrest = aCrest;
   vAlpha = aEdge * attack * decay * mix(0.7, 1.0, aStrength);
   vAge = age;
-  gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(world, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
 
 const LANDING_FRAG = /* glsl */ `
+uniform vec3 uSunDir;
+uniform float uNightBlend;
+uniform sampler2D uTN;
+uniform float uHasField;
+
 varying float vPart;
 varying float vAlpha;
 varying float vHeight;
 varying float vCrest;
 varying vec2 vFlowCoord;
 varying float vAge;
+varying vec3 vViewDir;
+
+vec3 toLin(vec3 c) {
+  return pow(max(c, 0.0), vec3(2.2));
+}
 
 void main() {
-  vec3 water = vec3(0.38, 0.76, 0.92);
-  vec3 foam = vec3(0.99, 1.0, 1.0);
+  vec3 water = mix(toLin(vec3(0.38, 0.76, 0.92)), toLin(vec3(0.10, 0.34, 0.50)), uNightBlend);
+  vec3 foam = mix(toLin(vec3(0.99, 1.0, 1.0)), toLin(vec3(0.45, 0.92, 0.90)), uNightBlend);
   float sheet = step(0.5, vPart);
   float pairedBreak = sin(abs(vFlowCoord.x) * 12.0 + vFlowCoord.y * 7.0 - vAge * 5.0) +
     sin(abs(vFlowCoord.x) * 25.0 - vFlowCoord.y * 10.0 + 0.8) * 0.32;
   float breakup = mix(0.7, 1.0, smoothstep(-0.55, 0.55, pairedBreak));
+  if (uHasField > 0.5) {
+    float lace = textureLod(uTN, vFlowCoord * 0.38 + vec2(0.0, -vAge * 0.25), 0.0).y;
+    breakup *= smoothstep(0.18, 0.65, lace + 0.22);
+  }
+
   float body = smoothstep(0.02, 0.32, vCrest) *
     (1.0 - smoothstep(0.64, 0.92, vCrest));
   float crest = smoothstep(0.58, 0.92, vCrest);
@@ -264,8 +303,12 @@ void main() {
   float foamMix = mix(0.2, 0.96, crest);
   vec3 col = mix(water, foam, foamMix);
   col = mix(col, foam, crest * 0.04 + vHeight * 0.03);
+
+  float sunBack = pow(max(dot(normalize(vViewDir), normalize(uSunDir)), 0.0), 3.5);
+  vec3 rimTint = mix(vec3(1.45, 1.02, 0.52), vec3(0.36, 0.74, 1.05), uNightBlend);
+  col += rimTint * sunBack * (0.22 + 0.45 * crest);
+
   gl_FragColor = vec4(col, alpha);
-  #include <colorspace_fragment>
 }
 `;
 
@@ -323,6 +366,18 @@ export class SpraySystem implements ISpray {
   private lastPlayerStarboardMeanLateralSpeed = 0;
   private rngState = 0x51f15e7d;
 
+  private readonly daySunDir = new THREE.Vector3(PALETTE.sunDir[0], PALETTE.sunDir[1], PALETTE.sunDir[2]).normalize();
+  private readonly nightMoonDir = new THREE.Vector3(
+    NIGHT_PALETTE.moonDir[0],
+    NIGHT_PALETTE.moonDir[1],
+    NIGHT_PALETTE.moonDir[2],
+  ).normalize();
+  private readonly sharedSunDir = this.daySunDir.clone();
+  private readonly sharedNightBlend = { value: 0 };
+  private readonly fallbackTex: THREE.DataTexture;
+  private readonly sharedTN: THREE.IUniform<THREE.Texture>;
+  private readonly sharedHasField = { value: 0 };
+
   constructor(quality: RenderQualityMode = 'auto', capacity = 1536) {
     this.quality = quality;
     this.capacity = capacity;
@@ -334,6 +389,10 @@ export class SpraySystem implements ISpray {
     this.shade = new Float32Array(capacity);
     this.renderSize = new Float32Array(capacity);
     this.aspect = new Float32Array(capacity);
+
+    this.fallbackTex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1, THREE.RGBAFormat);
+    this.fallbackTex.needsUpdate = true;
+    this.sharedTN = { value: this.fallbackTex };
 
     const droplets = new THREE.InstancedBufferGeometry();
     droplets.setAttribute('position', new THREE.Float32BufferAttribute([
@@ -356,11 +415,16 @@ export class SpraySystem implements ISpray {
     this.dropletGeometry = droplets;
 
     this.dropletMesh = new THREE.Mesh(droplets, new THREE.ShaderMaterial({
+      uniforms: {
+        uSunDir: { value: this.sharedSunDir },
+        uNightBlend: this.sharedNightBlend,
+      },
       vertexShader: DROPLET_VERT,
       fragmentShader: DROPLET_FRAG,
       side: THREE.FrontSide,
       transparent: true,
       depthWrite: false,
+      toneMapped: false,
     }));
     this.dropletMesh.name = 'spray-droplets';
     this.dropletMesh.frustumCulled = false;
@@ -389,11 +453,18 @@ export class SpraySystem implements ISpray {
     this.volumeGeometry = volumes;
 
     this.volumeMesh = new THREE.Mesh(volumes, new THREE.ShaderMaterial({
+      uniforms: {
+        uSunDir: { value: this.sharedSunDir },
+        uNightBlend: this.sharedNightBlend,
+        uTN: this.sharedTN,
+        uHasField: this.sharedHasField,
+      },
       vertexShader: LANDING_VERT,
       fragmentShader: LANDING_FRAG,
       side: THREE.DoubleSide,
       transparent: true,
       depthWrite: false,
+      toneMapped: false,
     }));
     this.volumeMesh.name = 'landing-splash-volume';
     this.volumeMesh.frustumCulled = false;
@@ -403,6 +474,23 @@ export class SpraySystem implements ISpray {
     const root = new THREE.Group();
     root.add(this.volumeMesh, this.dropletMesh);
     this.object = root;
+  }
+
+  setOceanField(field: OceanField | null): void {
+    if (field) {
+      this.sharedTN.value = field.textures.tN;
+      this.sharedHasField.value = 1;
+    } else {
+      this.sharedTN.value = this.fallbackTex;
+      this.sharedHasField.value = 0;
+    }
+  }
+
+  setTimeOfDay(tod: TimeOfDay, blend?: number): void {
+    const b = blend !== undefined ? blend : tod === 'night' ? 1.0 : 0.0;
+    const clamped = Math.max(0, Math.min(1, b));
+    this.sharedNightBlend.value = clamped;
+    this.sharedSunDir.lerpVectors(this.daySunDir, this.nightMoonDir, clamped).normalize();
   }
 
   burst(pos: THREE.Vector3, count: number, speed: number): void {

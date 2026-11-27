@@ -1,42 +1,21 @@
 /**
- * ocean.ts — infinite arcade ocean shared by rendering and boat physics.
+ * ocean.ts — Linear HDR physical marine ocean shared by rendering and boat physics.
  *
- * Art target: clean racing water whose material comes from surface direction,
- * view angle, sunlight, and sparse readable whitecaps. Broad swell carries
- * gameplay; local foam and wake carry interaction. The sea must never bury
- * racers, route guidance, or technique effects under full-frame color slabs.
- *
- * Technique:
- *  - One camera-following mesh, recentered in update() and SNAPPED to the
- *    1.4 m world grid so vertices never swim. The exact second-order height
- *    field from waves.ts drives both rendering and physical sampling.
- *  - Two LOD rings in ONE BufferGeometry / one draw call:
- *      dense center 320x320 quads @ 1.4 m (448 m across)
- *      coarse outer lattice @ 56 m, reaching 3976 m (~horizon)
- *    The outer lattice has a square hole exactly on the dense grid's edge;
- *    a fan "stitch strip" bridges the 1.4 m / 56 m tessellation mismatch
- *    with bit-identical shared world positions, so there is no crack and
- *    no z-fighting overlap (strictly cleaner than raw overlap).
- *  - Near geometry and shading use the complete physical spectrum. Shorter
- *    bands fade continuously outside the dense field so the 56 m horizon
- *    lattice cannot alias them; the 128 m swell remains in silhouette.
- *  - Analytic height, gradient, vertical velocity, and curvature drive the
- *    material. Small visual-only ripples affect close normal detail, never the
- *    broad wave form, buoyancy, or collision.
- *  - Whitecaps require a high, steep, rising, convex physical crest. A
- *    continuous directional field only breaks that eligible crest into runs.
- *  - Every local detail fades continuously into the horizon, avoiding both
- *    shimmer and the old hard distance bands.
- *  - Hull foam collar: depth-difference mask against the ink prepass depth
- *    texture (core/prePass.ts), BIASED ~3 cm so the collar only emits where
- *    the water fragment is strictly in front of the solid by a margin (no
- *    z-fight teeth at the hull's lower edge). The collar is broken into
- *    chunky time-quantized arcs hugging the contact — darkened contact
- *    water, then foam chunks, then sparse outer flecks. Never a solid
- *    ring/slab. NOTE: in this pipeline the prepass depth texture is sampled
- *    UNFLIPPED (gl_FragCoord.xy / uResolution). A V-flip here mirrors the
- *    foam mask across the screen middle and paints phantom foam sheets
- *    above every hull — verified with masking debug shots. Do not flip.
+ * Geometry & Physics Contract:
+ *  - One camera-following mesh, recentered in update() and snapped to the
+ *    1.4 m world grid so vertices never swim.
+ *  - Vertex displacement calls waveDisplaceLod() from waves.ts so CPU buoyancy,
+ *    gates, and collision match 100%.
+ *  - DoubleSide rendering:
+ *      - Above-water (gl_FrontFacing): macro waveSurfaceState + OceanField tA.yz
+ *        + dual-rotated tB.yz + concentric uLandingRing normal perturbation,
+ *        Schlick Fresnel + tSky prefiltered reflection + dual-lobe solar/lunar
+ *        specular path, wave-crest emerald/bioluminescent SSS, Beer-Lambert body
+ *        with faint caustic shimmer, and 3-tier Worley lace foam (whitecaps,
+ *        organic UNFLIPPED uDepthTex hull contact collar, landing ring foam).
+ *      - Underwater underside (!gl_FrontFacing): 03-boat Snell's Window
+ *        (refract(rd, Nu, 1.333) -> tSky + HDR sun) + TIR deep turquoise fog
+ *        + tCau caustic shimmer.
  */
 
 import * as THREE from 'three';
@@ -45,65 +24,54 @@ import { NIGHT_PALETTE } from '../core/nightPalette';
 import type { TimeOfDay } from '../core/timeOfDay';
 import type { RenderQualityMode } from '../core/stage';
 import { WAVES_GLSL, MAX_AMPLITUDE } from './waves';
-import { setToonTimeOfDay } from '../cel/toonMaterial';
+import { setToonTimeOfDay, setToonTime, setToonOceanField, VISIBLE_SUN_DIR } from '../cel/toonMaterial';
 import { setLighthouseTimeOfDay } from './lighthouse';
+import type { OceanField } from './oceanField';
 
 // ------------------------------------------------------- geometry layout ----
 
-const DENSE_CELLS = 320; // center grid quads per side
-const DENSE_CELL = 1.4; // meters — also the world-grid snap step
-const DENSE_HALF = (DENSE_CELLS * DENSE_CELL) / 2; // 224 m
-const OUTER_CELL = 56.0; // 40 x dense cell; divides DENSE_HALF exactly (4 cells)
-const OUTER_LINES = 71; // lattice half-extent in cells -> 71*56 = 3976 m (~4000 m)
-const FAN_SEGS = (DENSE_HALF * 2) / OUTER_CELL; // 8 coarse segments per hole side
-const FAN_SUB = OUTER_CELL / DENSE_CELL; // 40 dense intervals per coarse segment
+const DENSE_HALF = 224; // (320 * 1.4) / 2 — fixed 224 m half-extent across LODs
+const OUTER_CELL = 56.0;
+const OUTER_LINES = 71;
+const FAN_SEGS = (DENSE_HALF * 2) / OUTER_CELL;
 
-/**
- * Builds the merged dense-center + coarse-ring + stitch-strip geometry.
- * Every vertex XZ derives from (k * cell) expressions so duplicated seam
- * positions are bit-identical in float32 on both sides of the seam.
- */
-function buildOceanGeometry(): THREE.BufferGeometry {
+function buildOceanGeometry(denseCells: number): THREE.BufferGeometry {
+  const denseCell = (DENSE_HALF * 2) / denseCells;
+  const fanSub = Math.round(OUTER_CELL / denseCell);
   const positions: number[] = [];
   const indices: number[] = [];
 
-  // --- dense center: (DENSE_CELLS+1)^2 verts, coords k*1.4 for k in [-160..160]
-  const dv = DENSE_CELLS + 1;
+  const dv = denseCells + 1;
   for (let j = 0; j < dv; j++) {
     for (let i = 0; i < dv; i++) {
-      positions.push((i - DENSE_CELLS / 2) * DENSE_CELL, 0, (j - DENSE_CELLS / 2) * DENSE_CELL);
+      positions.push((i - denseCells / 2) * denseCell, 0, (j - denseCells / 2) * denseCell);
     }
   }
-  for (let j = 0; j < DENSE_CELLS; j++) {
-    for (let i = 0; i < DENSE_CELLS; i++) {
+  for (let j = 0; j < denseCells; j++) {
+    for (let i = 0; i < denseCells; i++) {
       const a = j * dv + i;
       const b = a + 1;
       const c = a + dv;
       const d = c + 1;
-      indices.push(a, c, b, c, d, b); // CCW from +Y
+      indices.push(a, c, b, c, d, b);
     }
   }
 
-  // --- outer coarse lattice, skipping vertices strictly inside the hole
-  const ov = OUTER_LINES * 2 + 1; // 143 lines per side
+  const ov = OUTER_LINES * 2 + 1;
   const lattice = new Int32Array(ov * ov).fill(-1);
-  const holeLines = DENSE_HALF / OUTER_CELL; // 4 — hole boundary sits on lattice lines
+  const holeLines = DENSE_HALF / OUTER_CELL;
   for (let j = 0; j < ov; j++) {
     for (let i = 0; i < ov; i++) {
       const ki = i - OUTER_LINES;
       const kj = j - OUTER_LINES;
-      // strict interior of the hole (|x| < 224 and |z| < 224): unused, skip
       if (Math.abs(ki) < holeLines && Math.abs(kj) < holeLines) continue;
       lattice[j * ov + i] = positions.length / 3;
       positions.push(ki * OUTER_CELL, 0, kj * OUTER_CELL);
     }
   }
-  // Coarse quads. Removed: the hole interior plus the innermost ring of quads
-  // that the stitch strip replaces (any quad inside |center| <= 252 m, except
-  // the four corner quads which stay — the fans don't cover the corners).
+
   for (let j = 0; j < ov - 1; j++) {
     for (let i = 0; i < ov - 1; i++) {
-      // quad center in half-cell units relative to lattice center
       const ci = Math.abs(i - OUTER_LINES + 0.5);
       const cj = Math.abs(j - OUTER_LINES + 0.5);
       if (Math.max(ci, cj) <= holeLines + 0.5 && Math.min(ci, cj) <= holeLines - 0.5) continue;
@@ -111,14 +79,10 @@ function buildOceanGeometry(): THREE.BufferGeometry {
       const b = lattice[j * ov + i + 1];
       const c = lattice[(j + 1) * ov + i];
       const d = lattice[(j + 1) * ov + i + 1];
-      indices.push(a, c, b, c, d, b); // CCW from +Y
+      indices.push(a, c, b, c, d, b);
     }
   }
 
-  // --- stitch strip: dense-spacing vertices on the hole boundary, fanned to
-  // the coarse lattice line one cell out (|coord| = 280). Winding verified
-  // +Y for all four sides; V positions reuse k*DENSE_CELL so they match the
-  // dense grid edge bit-for-bit.
   const latticeAt = (x: number, z: number): number => {
     const i = Math.round(x / OUTER_CELL) + OUTER_LINES;
     const j = Math.round(z / OUTER_CELL) + OUTER_LINES;
@@ -126,34 +90,32 @@ function buildOceanGeometry(): THREE.BufferGeometry {
   };
   for (let side = 0; side < 4; side++) {
     const vBase = positions.length / 3;
-    // boundary loop vertices, sweep direction chosen per side for +Y winding
-    for (let m = 0; m <= DENSE_CELLS; m++) {
-      const t = (m - DENSE_CELLS / 2) * DENSE_CELL; // -224 .. +224
-      if (side === 0) positions.push(DENSE_HALF, 0, t); // east:  z increasing
-      else if (side === 1) positions.push(-t, 0, DENSE_HALF); // north: x decreasing
-      else if (side === 2) positions.push(-DENSE_HALF, 0, -t); // west:  z decreasing
-      else positions.push(t, 0, -DENSE_HALF); // south: x increasing
+    for (let m = 0; m <= denseCells; m++) {
+      const t = (m - denseCells / 2) * denseCell;
+      if (side === 0) positions.push(DENSE_HALF, 0, t);
+      else if (side === 1) positions.push(-t, 0, DENSE_HALF);
+      else if (side === 2) positions.push(-DENSE_HALF, 0, -t);
+      else positions.push(t, 0, -DENSE_HALF);
     }
-    // coarse W vertices one cell out, matched to the sweep
     const w: number[] = [];
     for (let s = 0; s <= FAN_SEGS; s++) {
-      const t = (s * FAN_SUB - DENSE_CELLS / 2) * DENSE_CELL;
+      const t = (s * fanSub - denseCells / 2) * denseCell;
       if (side === 0) w.push(latticeAt(DENSE_HALF + OUTER_CELL, t));
       else if (side === 1) w.push(latticeAt(-t, DENSE_HALF + OUTER_CELL));
       else if (side === 2) w.push(latticeAt(-DENSE_HALF - OUTER_CELL, -t));
       else w.push(latticeAt(t, -DENSE_HALF - OUTER_CELL));
     }
     for (let s = 0; s < FAN_SEGS; s++) {
-      for (let m = s * FAN_SUB; m < (s + 1) * FAN_SUB; m++) {
+      for (let m = s * fanSub; m < (s + 1) * fanSub; m++) {
         indices.push(w[s], vBase + m, vBase + m + 1);
       }
-      indices.push(w[s], vBase + (s + 1) * FAN_SUB, w[s + 1]); // closing tri
+      indices.push(w[s], vBase + (s + 1) * fanSub, w[s + 1]);
     }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setIndex(indices); // >65k verts -> three picks Uint32 automatically
+  geo.setIndex(indices);
   return geo;
 }
 
@@ -163,19 +125,27 @@ const VERT = /* glsl */ `
 uniform float uTime;
 uniform float uOpeningArt;
 
-varying vec2 vOrigXZ; // undisplaced world XZ — source of truth for all shading
-varying float vViewZ; // view-space Z of the displaced fragment (negative forward)
+varying vec2 vOrigXZ;
+varying float vViewZ;
 varying vec3 vWorldPos;
+varying vec4 vWaveMacro;
+varying float vWaveCurvature;
 
 ${WAVES_GLSL}
 
 void main() {
-  // grid-local vertex -> world XZ via the snapped mesh position
   vec4 wp = modelMatrix * vec4(position, 1.0);
   float detail = 1.0 - smoothstep(200.0, 360.0, length(wp.xz - cameraPosition.xz));
   vec3 disp = waveDisplaceLod(wp.xyz, uTime, detail);
+  float h;
+  vec2 gradient;
+  float verticalVelocity;
+  float curvature;
+  waveSurfaceState(wp.xz, uTime, detail, h, gradient, verticalVelocity, curvature);
   vOrigXZ = wp.xz;
   vWorldPos = disp;
+  vWaveMacro = vec4(h, gradient.x, gradient.y, verticalVelocity);
+  vWaveCurvature = curvature;
   vec4 mv = viewMatrix * vec4(disp, 1.0);
   vViewZ = mv.z;
   gl_Position = projectionMatrix * mv;
@@ -187,23 +157,35 @@ const FRAG = /* glsl */ `
 
 uniform float uTime;
 uniform float uOpeningArt;
+uniform float uSubmersion;
 
-// hull foam collar (prepass depth)
+// OceanField textures
+uniform sampler2D uTN;
+uniform sampler2D uTA;
+uniform sampler2D uTB;
+uniform sampler2D uTCau;
+uniform sampler2D uTSky;
+uniform float uHasField;
+
+// Landing ring: xy = world center, z = radius, w = strength
+uniform vec4 uLandingRing;
+
+// Hull foam collar (prepass depth, UNFLIPPED)
 uniform sampler2D uDepthTex;
-uniform vec2 uResolution;      // device pixels — gl_FragCoord space
+uniform vec2 uResolution;
 uniform float uCameraNear;
 uniform float uCameraFar;
-uniform float uRingBias;       // collar only emits this many meters in FRONT of the solid
-uniform float uFoamRingWidth;  // depth-gap meters covered by contact band + chunk collar
-uniform float uFoamRingOuter;  // sparse outer fleck band beyond the collar
-uniform float uFoamRingBreak;  // chunk keep threshold (higher -> fewer chunks)
-uniform float uRingChunk;      // collar chunk cell size (m) — a few chunks per hull
-uniform float uFoamRingFps;    // chunk flicker rate (steps/sec)
-uniform float uRingContact;    // gap meters of darkened contact water inside the collar
-uniform float uRingContactShade; // brightness multiplier of the contact band
-uniform float uRingMaxDist;    // collar only drawn inside this distance
+uniform float uRingBias;
+uniform float uFoamRingWidth;
+uniform float uFoamRingOuter;
+uniform float uFoamRingBreak;
+uniform float uRingChunk;
+uniform float uFoamRingFps;
+uniform float uRingContact;
+uniform float uRingContactShade;
+uniform float uRingMaxDist;
 
-// clean racing-water material
+// Physical & stylized tunables
 uniform float uMaxAmp;
 uniform float uRippleStrength;
 uniform float uRippleFadeStart;
@@ -232,11 +214,9 @@ uniform float uFresnelStrength;
 uniform float uFresnelMax;
 uniform float uSunSlopeLight;
 
-// continuous distance fade into the horizon
 uniform float uFogStart;
 uniform float uFogFar;
 
-// palette
 uniform vec3 uColorDeep;
 uniform vec3 uColorMid;
 uniform vec3 uColorCrest;
@@ -247,306 +227,290 @@ uniform vec3 uColorSkyMid;
 uniform vec3 uColorSkyZenith;
 uniform vec3 uColorSunWarm;
 uniform vec3 uSunDir;
+uniform vec3 uVisualSunDir;
 uniform float uNightBlend;
 
 varying vec2 vOrigXZ;
 varying float vViewZ;
 varying vec3 vWorldPos;
+varying vec4 vWaveMacro;
+varying float vWaveCurvature;
 
-${WAVES_GLSL}
+const vec3 SIG = vec3(0.30, 0.085, 0.10);
 
-// stable 2D -> 1D hash, used for every breakup/glitter cell
+vec3 toLin(vec3 c) {
+  return pow(max(c, 0.0), vec3(2.2));
+}
+
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
 
-// Sun glitter: hash-cell sparkles in rotated octaves. Each cell hosts one
-// jittered point with its own twinkle phase and rate, so the field reads as
-// irregular living fragments instead of a periodic dot grid. Cores are
-// sharp, halos are a faint fake bloom, and everything stretches along the
-// sun azimuth so distant sparkle merges into a continuous glitter lane
-// rather than discrete patches. Per-octave pixel-footprint fades retire
-// each cell size before it can alias. Material-only: displacement and
-// buoyancy untouched.
-float sparkleBand(float d, float inA, float inB, float outA, float outB) {
-  return smoothstep(inA, inB, d) * (1.0 - smoothstep(outA, outB, d));
+vec3 skyMap(vec3 d, float lod) {
+  if (uHasField > 0.5) {
+    float y = max(d.y, 0.0);
+    vec2 uv = vec2(atan(d.x, -d.z) / 6.2831853 + 0.5, sqrt(y));
+    return textureLod(uTSky, uv, lod).rgb;
+  }
+  float sy = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 h = toLin(uColorHorizon);
+  vec3 m = toLin(uColorSkyMid);
+  vec3 z = toLin(uColorSkyZenith);
+  return mix(mix(h, m, smoothstep(0.12, 0.55, sy)), z, smoothstep(0.55, 1.0, sy));
 }
 
-float sparkleCellVisible(float cellSize, float d) {
-  float mPerPix = max(d * uPixelScale, 1e-4);
-  return smoothstep(1.2, 2.5, cellSize / mPerPix);
+float foamTex(vec2 p, float k, float lod) {
+  if (uHasField > 0.5) {
+    float a = textureLod(uTN, p * 0.31 + uTime * vec2(0.006, -0.004), lod).y;
+    float b = textureLod(uTN, p * 0.83 - uTime * vec2(0.010, 0.006), lod + 1.4).y;
+    float c = textureLod(uTN, p * 0.055, 0.0).x;
+    return smoothstep(1.0 - k, 1.25 - k * 0.75, (a * 0.62 + b * 0.50) * (0.6 + 0.8 * c) + k * 0.15);
+  }
+  float f = 0.5 + 0.35 * sin(p.x * 1.4 + uTime) * cos(p.y * 1.7 - uTime * 0.8);
+  return smoothstep(1.0 - k, 1.25 - k * 0.75, f + k * 0.15);
 }
 
-vec2 sparkleOctave(vec2 p, float cellSize, float rot, float density,
-                   float twSpeed, float seed, vec2 sunAz, float aniso,
-                   float coreScale, float spikeScale, float pixW) {
-  float cs = cos(rot);
-  float sn = sin(rot);
-  vec2 q = mat2(cs, -sn, sn, cs) * p / cellSize;
-  vec2 id = floor(q);
-  vec2 f = fract(q);
-  float r1 = hash12(id + seed);
-  float r2 = hash12(id + seed + 17.31);
-  float r3 = hash12(id + seed + 41.77);
-  float cycle = fract(r3 + uTime * uSparkleTwinkle * twSpeed * (0.6 + 0.8 * r2));
-  float on = smoothstep(0.0, 0.06, cycle) *
-    (1.0 - smoothstep(density, density + 0.06, cycle));
-  // Per-cell flash shape: some cells breathe softly, others snap shut — one
-  // shared burst curve across the whole field reads as mechanical. Exponents
-  // stay near 2 so the field's total energy does not creep up.
-  on = pow(on, 1.6 + 1.6 * r2);
-  vec2 pt = vec2(r1, r2) * 0.56 + 0.22;
-  vec2 d = (f - pt) * cellSize;
-  vec2 perp = vec2(-sunAz.y, sunAz.x);
-  vec2 sd = vec2(dot(d, sunAz), dot(d, perp));
-  float r = length(vec2(sd.x, sd.y * aniso));
-  float coreR = uGlintCoreR * coreScale;
-  // Analytic pixel-footprint AA. Never fwidth() of the cell distance field:
-  // quads straddling a cell border see a huge derivative and would paint
-  // dashed lattice outlines around every fleck.
-  float aa = pixW;
-  // Peaked falloff (brightest at center, no flat disc plateau) so the core
-  // reads as a point of light, not a solid circle.
-  float core = 1.0 - smoothstep(0.0, coreR + aa, r);
-  core = pow(core, 1.4);
-  // Rotating four-point starburst: each fleck's cross turns slowly on its own
-  // clock (per-cell direction and rate from the hash) and blooms as the flash
-  // peaks — a breathing star, never a static plus-sign stamped on the water.
-  float spikeRot = (r1 > 0.67 ? 0.7854 : (r1 > 0.33 ? 0.3927 : 0.0)) +
-    uTime * (0.3 + 0.7 * r3) * (r2 > 0.5 ? 1.0 : -1.0);
-  float src = cos(spikeRot);
-  float srs = sin(spikeRot);
-  vec2 sa = abs(mat2(src, -srs, srs, src) * sd);
-  float spikeLen = uGlintSpikeLen * spikeScale * (0.3 + 0.7 * on);
-  float spikeW = coreR * 0.28;
-  float spikeAA = pixW;
-  float spikeH = (1.0 - smoothstep(0.0, spikeLen, sa.x)) *
-    (1.0 - smoothstep(spikeW * 0.4, spikeW + spikeAA, sa.y));
-  float spikeV = (1.0 - smoothstep(0.0, spikeLen, sa.y)) *
-    (1.0 - smoothstep(spikeW * 0.4, spikeW + spikeAA, sa.x));
-  float spikes = min(spikeH + spikeV, 1.0) * smoothstep(0.2, 0.85, on) * uGlintSpikeAmp;
-  float halo = 1.0 - smoothstep(0.0, uGlintHaloR * coreScale + aa, r);
-  return vec2(max(core, spikes), halo * uGlintHaloAmp) * on;
+vec3 waterFogUnder(vec3 rd, float depth) {
+  float up = rd.y * 0.5 + 0.5;
+  vec3 dayFog = mix(vec3(0.0012, 0.0075, 0.0125), vec3(0.0065, 0.048, 0.056), smoothstep(0.20, 0.64, up));
+  vec3 nightFog = mix(vec3(0.0005, 0.0032, 0.0075), vec3(0.0025, 0.018, 0.032), smoothstep(0.20, 0.64, up));
+  vec3 c = mix(dayFog, nightFog, uNightBlend);
+  vec3 sunW = normalize(mix(uVisualSunDir, vec3(uVisualSunDir.x, max(uVisualSunDir.y, 0.45), uVisualSunDir.z), 0.5));
+  float g = max(dot(rd, sunW), 0.0);
+  c += mix(vec3(0.018, 0.058, 0.052), vec3(0.006, 0.024, 0.040), uNightBlend) * pow(g, 4.0);
+  c += mix(vec3(0.075, 0.125, 0.085), vec3(0.018, 0.048, 0.078), uNightBlend) * pow(g, 20.0);
+  return c * exp(-max(depth, 0.0) * vec3(0.16, 0.075, 0.07)) * mix(1.0, 1.35, uOpeningArt);
 }
 
 void main() {
-  float dist = -vViewZ;
+  float dist = max(-vViewZ, 0.05);
   float worldDistance = length(vOrigXZ - cameraPosition.xz);
   float detail = 1.0 - smoothstep(200.0, 360.0, worldDistance);
-  float h;
-  vec2 gradient;
-  float verticalVelocity;
-  float curvature;
-  waveSurfaceState(vOrigXZ, uTime, detail, h, gradient, verticalVelocity, curvature);
-  vec3 physicalNormal = normalize(vec3(-gradient.x, 1.0, -gradient.y));
-  float physicalSlope = length(gradient);
-  float vH = h / uMaxAmp;
 
-  // Close wind texture is subordinate to the physical silhouette and fades
-  // before it can turn into distant shimmer.
-  float rippleFade = 1.0 - smoothstep(uRippleFadeStart, uRippleFadeEnd, dist);
-  vec2 windDir = normalize(vec2(0.94, 0.34));
-  vec2 crossWind = vec2(-windDir.y, windDir.x);
-  vec2 rippleSlope =
-    windDir * cos(dot(vOrigXZ, windDir) * 2.15 + uTime * 2.5) * 0.62 +
-    crossWind * cos(dot(vOrigXZ, crossWind) * 3.45 - uTime * 3.2) * 0.38;
-  // Wind ripple gathers into drifting patches; uniform parallel stripes read
-  // as printed texture once the sky reflection is strong enough to show them.
-  // The floor stays high: a near-zero patch turns glassy and mirrors the
-  // bright sky as a big soft blob at grazing angles.
-  float ripplePatch = 0.72 +
-    0.28 * sin(dot(vOrigXZ, vec2(0.21, -0.34)) + uTime * 0.23) *
-           sin(dot(vOrigXZ, vec2(-0.17, 0.29)) - uTime * 0.19);
-  vec3 n = normalize(physicalNormal + vec3(rippleSlope.x, 0.0, rippleSlope.y) *
-    uRippleStrength * rippleFade * detail * ripplePatch);
+  float h = vWaveMacro.x;
+  vec2 gradient = vWaveMacro.yz;
+  float verticalVelocity = vWaveMacro.w;
+  float curvature = vWaveCurvature;
 
   vec3 viewDir = normalize(cameraPosition - vWorldPos);
+  vec3 rd = -viewDir;
   vec3 sunDir = normalize(uSunDir);
-  vec2 sunAz = normalize(uSunDir.xz);
-  vec2 viewAz = normalize(vOrigXZ - cameraPosition.xz);
+  vec3 specDir = normalize(uVisualSunDir);
+  vec2 sunAz = normalize(specDir.xz + vec2(1e-5));
+  vec2 viewAz = normalize(vOrigXZ - cameraPosition.xz + vec2(1e-5));
+
+  // Combine waveSurfaceState macro normal + OceanField tA.yz + dual-rotated tB.yz
+  vec2 totalSlope = gradient;
+  float detA = 1.0;
+  float gust = 1.0;
+  float rippleFade = 1.0 - smoothstep(uRippleFadeStart, uRippleFadeEnd, dist);
+  float rough = clamp(0.03 + 0.055 * log2(1.0 + dist * 0.25) * 0.85, 0.03, 0.36);
+
+  if (uHasField > 0.5) {
+    float px = dist * max(uPixelScale, 0.0008);
+    float la = log2(max(px * 256.0 / 46.0, 1e-3));
+    float lb = log2(max(px * 256.0 / 5.7 * 2.2, 1e-3));
+    vec4 a = textureLod(uTA, vOrigXZ / 46.0, max(la, 0.0));
+    vec4 b = textureLod(uTB, vOrigXZ / 5.7, max(lb, 0.0));
+    vec4 b2 = textureLod(uTB, mat2(0.8, 0.6, -0.6, 0.8) * vOrigXZ / (5.7 * 2.63) + uTime * 0.01, max(lb - 1.3, 0.0));
+    gust = mix(mix(0.55, 0.85, uOpeningArt), 1.35, smoothstep(0.35, 0.65, textureLod(uTN, vOrigXZ * 0.0075 + uTime * 0.004, 1.0).x));
+    detA = a.w;
+    float capAmp = clamp(uRippleStrength * 9.5, 0.35, 0.85);
+    totalSlope += (a.yz * 0.32 * detail + (b.yz + b2.yz * 0.7) * capAmp * gust * rippleFade * detail);
+  } else {
+    vec2 windDir = normalize(vec2(0.94, 0.34));
+    vec2 crossWind = vec2(-windDir.y, windDir.x);
+    vec2 rippleSlope =
+      windDir * cos(dot(vOrigXZ, windDir) * 2.15 + uTime * 2.5) * 0.62 +
+      crossWind * cos(dot(vOrigXZ, crossWind) * 3.45 - uTime * 3.2) * 0.38;
+    totalSlope += rippleSlope * uRippleStrength * rippleFade * detail;
+  }
+
+  vec3 N = normalize(vec3(-totalSlope.x, 1.0, -totalSlope.y));
+
+  // Concentric landing ring normal perturbation
+  float ringBand = 0.0;
+  if (uLandingRing.w > 0.001) {
+    vec2 ringDelta = vOrigXZ - uLandingRing.xy;
+    float dRing = length(ringDelta);
+    float dr = dRing - uLandingRing.z;
+    float env = exp(-dr * dr * 0.81); // exp(-((d-r)*0.9)^2)
+    float ringWave = uLandingRing.w * sin(dr * 7.0) * env;
+    vec2 ringDir = ringDelta / max(dRing, 1e-4);
+    N = normalize(N + vec3(ringDir.x * ringWave, 0.0, ringDir.y * ringWave));
+    ringBand = uLandingRing.w * env * (0.55 + 0.45 * max(sin(dr * 7.0), 0.0));
+  }
+
+  // --------------------------------------------------- UNDERWATER UNDERSIDE --
+  if (!gl_FrontFacing) {
+    vec3 Nu = dot(rd, N) > 0.0 ? -N : N;
+    Nu = normalize(vec3(Nu.x * 1.2, Nu.y, Nu.z * 1.2));
+    vec3 T = refract(rd, Nu, 1.333);
+    if (T.y < 0.02) T = vec3(0.0);
+
+    float dep = max(-vWorldPos.y + 0.6, 0.25);
+    vec3 fog = waterFogUnder(rd, dep);
+    float F_u = 1.0;
+    vec3 sk = vec3(0.0);
+    if (dot(T, T) > 0.01) {
+      float st = max(dot(T, Nu), 0.0);
+      F_u = 0.02 + 0.98 * pow(1.0 - st, 5.0);
+      sk = skyMap(T, 1.4);
+      vec3 sunDiscCol = mix(vec3(3.2, 2.1, 1.05), vec3(0.55, 0.85, 1.25), uNightBlend);
+      sk += sunDiscCol * 4.5 * pow(max(dot(T, specDir), 0.0), 180.0);
+    }
+
+    vec3 Ru = reflect(rd, Nu);
+    vec3 rc = waterFogUnder(normalize(vec3(Ru.x, max(Ru.y, -0.9) * 0.3 + 0.12, Ru.z)), dep * 0.5) * 1.45;
+    if (uHasField > 0.5) {
+      float cauGlint = textureLod(uTCau, vOrigXZ / 5.7 * 0.8 + Nu.xz * 0.25, 1.5).x;
+      rc += mix(vec3(0.012, 0.048, 0.044), vec3(0.008, 0.036, 0.042), uNightBlend) * max(cauGlint - 0.55, 0.0) * 1.35;
+    }
+
+    vec3 underCol = mix(sk * vec3(0.95, 1.45, 1.38) + vec3(0.005, 0.028, 0.030), rc, F_u);
+    underCol += vec3(0.035, 0.10, 0.088) * pow(1.0 - abs(Nu.y), 1.0) * 0.3;
+    vec3 tr = exp(-SIG * min(dist, 55.0) * 0.28 - min(dist, 55.0) * 0.012);
+    vec3 finalUnder = underCol * tr + fog * (1.0 - tr);
+    gl_FragColor = vec4(max(finalUnder, 0.0), 1.0);
+    return;
+  }
+
+  // ------------------------------------------------------- ABOVE-WATER HDR ---
+  vec3 physicalNormal = normalize(vec3(-gradient.x, 1.0, -gradient.y));
+  float physicalSlope = length(gradient);
+  float vH = h / max(uMaxAmp, 0.001);
+
   float sunFace = clamp(dot(physicalNormal, sunDir) * 0.5 + 0.5, 0.0, 1.0);
-  float fresnel = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
-
-  // Directional relief: wave form reads from the BRIGHTNESS CONTRAST between
-  // faces tilted toward the sun and faces turned away — not from slope
-  // magnitude, which lights both sides equally and flattens the sea.
-  // sunSlope is the signed surface slope along the sun azimuth: positive on
-  // sun-facing wave faces, negative on the lee side.
   float sunSlope = -dot(gradient, sunAz);
-  float faceLight = clamp(
-    0.10 + sunFace * 0.30 + sunSlope * uSunSlopeLight + physicalSlope * 0.16 + vH * 0.10,
-    0.0, 1.0);
-  vec3 col = mix(uColorDeep, uColorMid, faceLight);
-  // Lee-side self-shadowing approximation plus trough ambient occlusion.
+  float faceLight = clamp(0.10 + sunFace * 0.30 + sunSlope * uSunSlopeLight + physicalSlope * 0.16 + vH * 0.10, 0.0, 1.0);
+
+  vec3 deepLin = toLin(uColorDeep);
+  vec3 midLin = toLin(uColorMid);
+  vec3 crestLin = toLin(uColorCrest);
+  vec3 foamLin = toLin(uColorFoam);
+  vec3 sparkleLin = toLin(uColorSparkle);
+
+  // Beer-Lambert near-water body + directional relief + faint caustic shimmer
+  vec3 body = mix(deepLin, midLin, faceLight);
   float lee = smoothstep(0.03, 0.24, -sunSlope);
-  col *= 1.0 - lee * 0.24;
+  body *= 1.0 - lee * 0.24;
   float trough = 1.0 - smoothstep(-0.42, -0.04, vH);
-  col *= 1.0 - trough * 0.24;
+  body *= 1.0 - trough * 0.24;
   float crestShoulder = smoothstep(0.02, 0.38, vH) * smoothstep(0.08, 0.24, physicalSlope);
-  col = mix(col, uColorCrest, crestShoulder * 0.32);
+  body = mix(body, crestLin * 0.72, crestShoulder * 0.34);
 
-  // Sky reflection: at grazing angles real water is a sky mirror. The
-  // facet-by-facet alternation between deep body color and pale sky is what
-  // carries wave structure into the distance. Reflection tints stay close to
-  // the true sky colors — blue, never a broad white sun patch.
-  vec3 reflected = reflect(-viewDir, n);
-  float skyY = clamp(reflected.y * 0.5 + 0.5, 0.0, 1.0);
-  vec3 reflectionHorizon = mix(uColorMid, uColorHorizon, 0.72);
-  vec3 reflectionMid = mix(uColorMid, uColorSkyMid, 0.62);
-  vec3 reflectionZenith = mix(uColorDeep, uColorSkyZenith, 0.5);
-  vec3 skyReflection = mix(reflectionHorizon, reflectionMid, smoothstep(0.12, 0.62, skyY));
-  skyReflection = mix(skyReflection, reflectionZenith, smoothstep(0.62, 1.0, skyY));
-  // Sun lane: the reflected sky warms toward the low sun azimuth, anchoring a
-  // broad stable reflection path that matches the sky dome's warm haze.
-  // View-azimuth driven only — never modulated by wave normals — so it can
-  // never crawl as a slow white patch over the swell.
-  float sunLane = smoothstep(0.0, 0.8, dot(viewAz, sunAz));
-  skyReflection = mix(skyReflection, uColorSunWarm, sunLane * mix(0.72, 0.5, uNightBlend));
-  // The lane is a grazing-angle mirror path: it must also OPEN the
-  // reflection, not just tint it, or the warm sky stays diluted under the
-  // dark body color and never reads as a sun path. At night the same lane
-  // is the moon road: it opens a little wider, but stays dim enough that
-  // the moon-facing swell never washes out to white.
-  float reflectionAmount = clamp(
-    0.03 + fresnel * uFresnelStrength + physicalSlope * 0.02 +
-    sunLane * mix(0.3, 0.42, uNightBlend) * (0.3 + fresnel), 0.03, max(uFresnelMax, 0.8));
-  col = mix(col, skyReflection, reflectionAmount);
+  vec3 beerBody = exp(-SIG * (1.8 - clamp(vH, -0.6, 0.8) * 1.1));
+  body *= mix(vec3(1.0), beerBody * 1.55, 0.42);
 
-  // Sun glitter stacks four sparkle octaves with different scales and
-  // speeds under the Blinn envelope of the physical+ripple normal, so
-  // flecks gather and disperse fast on sun-facing micro-slopes. A view
-  // lane toward the sun boosts density into a glitter path; the wave
-  // crest bias lets larger soft glints favor crests.
-  // The night moon rides ~9° over the horizon; a Blinn lobe against upward
-  // wave normals can never fire there, which is why the night sea lost its
-  // glitter. Night lifts only the glitter light's elevation — the azimuth
-  // stays the moon's, so the glint road still points at the moon.
-  vec3 glintLight = normalize(mix(sunDir,
-    normalize(vec3(sunDir.x, max(sunDir.y, 0.55), sunDir.z)), uNightBlend));
-  vec3 halfDir = normalize(glintLight + viewDir);
-  // Glitter lives in a lane toward the sun. Off-lane sparkle is nearly shut:
-  // a full-frame scatter of flashes reads as flat "starfield texture" and
-  // actively erases wave relief.
-  float pathBoost = mix(0.08, 1.6, smoothstep(0.1, 0.85, dot(viewAz, sunAz)));
-  // Starburst spikes: small rotating stars once past the immediate foreground;
-  // at point-blank range they stay round pinpoints.
-  float spikeFar = smoothstep(6.0, 26.0, dist);
-  // Round pinpoints up close; elongation grows only with distance so the far
-  // field merges into a glitter lane while near fragments stay point-like.
-  float aniso = mix(1.05, uGlintPathAniso * 2.6, smoothstep(40.0, 280.0, dist));
-  float crestBias = mix(0.7, 1.15, smoothstep(0.0, 0.35, vH));
-  float pixW = max(dist * uPixelScale * 1.4, 0.015);
-  vec2 sp =
-    sparkleOctave(vOrigXZ, 7.5, 0.21, uSparkleDensity * 0.5, 0.5, 0.0, sunAz, aniso, 1.8, 1.6 * spikeFar, pixW) *
-      sparkleBand(dist, 60.0, 140.0, 420.0, 900.0) +
-    sparkleOctave(vOrigXZ, 2.3, 0.94, uSparkleDensity * 0.8, 1.0, 3.7, sunAz, aniso, 1.2, 1.1 * spikeFar, pixW) *
-      (sparkleBand(dist, 12.0, 30.0, 140.0, 320.0) * sparkleCellVisible(2.3, dist));
-#if OCEAN_FINE_DETAIL == 1
-  // Near octaves: smaller cores, sparser cells, slower clocks. The countdown
-  // holds the camera still at point-blank range, where big fast uniform dots
-  // read as a starfield sticker instead of sun glitter.
-  sp += sparkleOctave(vOrigXZ, 0.75, 1.62, uSparkleDensity * 0.55, 1.2, 9.1, sunAz, aniso, 0.62, 1.0 * spikeFar, pixW) *
-    (sparkleBand(dist, 2.5, 8.0, 45.0, 110.0) * sparkleCellVisible(0.75, dist));
-#endif
-#if OCEAN_GLINT_MICRO == 1
-  sp += sparkleOctave(vOrigXZ, 0.30, 2.35, uSparkleDensity * 0.6, 1.6, 15.3, sunAz, aniso, 0.55, 0.85 * spikeFar, pixW) *
-    (sparkleBand(dist, 1.2, 4.0, 18.0, 48.0) * sparkleCellVisible(0.30, dist));
-#endif
-  // Wider Blinn lobe up close so near fragments can burst bright instead of
-  // being gated out by micro-normal alignment; far field keeps the tight
-  // lobe so sparkle still rides sun-facing slopes.
-  float gloss = mix(uGlintGloss * 0.45, uGlintGloss, smoothstep(8.0, 60.0, dist));
-  float glintEnvelope = pow(max(dot(n, halfDir), 0.0), gloss);
-  float glintGate = glintEnvelope * pathBoost * crestBias * uGlintStrength;
-  float spCore = min(sp.x * 1.5, 1.0) * glintGate;
-  float spHalo = min(sp.y, 1.0) * glintGate;
-  col = mix(col, uColorSparkle, clamp(spCore, 0.0, uGlintMaxMix));
-  col += uColorSparkle * spHalo * uGlintHaloAmp2;
+  if (uHasField > 0.5 && dist < 110.0) {
+    float cA = textureLod(uTCau, vOrigXZ / 5.7, 1.8).x;
+    float cB = textureLod(uTCau, mat2(0.8, 0.6, -0.6, 0.8) * vOrigXZ / (5.7 * 1.73) + 0.37, 2.0).x;
+    float cau = pow(max(cA * 0.55 + cB * 0.55, 0.0), 1.5);
+    float nearFade = 1.0 - smoothstep(25.0, 110.0, dist);
+    vec3 cauTint = mix(vec3(0.018, 0.062, 0.054), vec3(0.008, 0.034, 0.040), uNightBlend);
+    body += cauTint * max(cau - 0.75, 0.0) * nearFade * (0.55 + 0.45 * sunFace);
+  }
 
+  // Schlick Fresnel + roughness-prefiltered tSky reflection
+  float nv = max(dot(N, viewDir), 0.02);
+  nv = mix(nv, max(nv, 0.12), clamp(dist / 200.0, 0.0, 1.0));
+  float F = clamp(0.02 + 0.98 * pow(1.0 - nv, 5.0) * (1.0 - rough * 0.85), 0.02, max(uFresnelMax, 0.88));
+
+  vec3 R = reflect(rd, N);
+  R.y = abs(R.y) + 0.01;
+  R = normalize(R);
+  float skyLod = clamp(log2(1.0 + rough * 28.0), 0.0, 6.0);
+  vec3 refl = skyMap(R, skyLod);
+
+  // Dual-lobe solar / lunar specular path (no cartoon '+' stickers)
+  float specAlign = max(dot(R, specDir), 0.0);
+  float pwCore = mix(2200.0, 110.0, smoothstep(0.03, 0.36, rough));
+  float pwSheen = mix(140.0, 20.0, smoothstep(0.03, 0.36, rough));
+  vec3 sunSpecCol = mix(
+    mix(vec3(2.1, 1.45, 0.78), vec3(3.4, 1.85, 0.72), uOpeningArt),
+    vec3(0.42, 0.72, 1.08),
+    uNightBlend
+  );
+  float pathAniso = mix(0.25, 1.25, smoothstep(0.15, 0.88, dot(viewAz, sunAz)));
+  refl += sunSpecCol * (pwCore * 0.010 * pow(specAlign, pwCore) + 0.22 * pow(specAlign, pwSheen) * pathAniso)
+        * mix(0.65, 1.35, uOpeningArt * (1.0 - uNightBlend))
+        * clamp(uGlintStrength * 0.6, 0.5, 1.4);
+
+  // Wave-crest SSS (emerald-turquoise in day, bioluminescent teal at night)
+  float crestElev = smoothstep(-0.04, 0.65, vH);
+  vec3 hs = normalize(vec3(specDir.x, 0.0, specDir.z) + vec3(1e-5));
+  float sssForward = pow(max(dot(rd, hs), 0.0), 3.0);
+  float sss = sssForward * clamp(1.0 - N.y + 0.18, 0.0, 1.0) * (0.22 + crestElev) * pow(max(1.0 - F, 0.0), 2.0);
+  vec3 sssDay = mix(vec3(0.016, 0.095, 0.088), vec3(0.095, 0.22, 0.13), uOpeningArt);
+  vec3 sssNight = vec3(0.018, 0.16, 0.18);
+  body += sss * mix(sssDay, sssNight, uNightBlend);
+  body += mix(vec3(0.006, 0.022, 0.024), vec3(0.004, 0.018, 0.026), uNightBlend) * crestElev;
+
+  vec3 col = mix(body, refl, F);
+
+  // 3-tier Worley lace foam: whitecaps (Jacobian + crest) + landing ring
   float crest = smoothstep(uWhitecapHeight, uWhitecapHeight + 0.68, h);
   float steep = smoothstep(uWhitecapSlope, uWhitecapSlope + 0.1, physicalSlope);
   float rising = smoothstep(uWhitecapRise, uWhitecapRise + 0.64, verticalVelocity);
   float convex = smoothstep(uWhitecapCurvature, uWhitecapCurvature + 0.05, -curvature);
-  float foamField = 0.5 +
-    0.28 * sin(dot(vOrigXZ, windDir) * 0.24 + uTime * 0.36) +
-    0.2 * sin(dot(vOrigXZ, crossWind) * 0.43 - uTime * 0.29);
-  float foamAa = max(fwidth(foamField) * 1.3, 0.012);
-  float foamBreak = smoothstep(0.5 - foamAa, 0.72 + foamAa, foamField);
-  float foamDetail = 0.5 +
-    0.27 * sin(dot(vOrigXZ, crossWind) * 0.92 + uTime * 0.63) +
-    0.22 * sin(dot(vOrigXZ, windDir) * 1.26 - uTime * 0.48);
-  float detailAa = max(fwidth(foamDetail) * 1.25, 0.016);
-  // Mid-range fragmentation: hash cells break the low-frequency foam field
-  // into smaller patches so distant whitecaps stop reading as flat scraps.
-  float foamMidBand = smoothstep(30.0, 60.0, dist) * (1.0 - smoothstep(190.0, 390.0, dist));
-  float foamCell = hash12(floor(vOrigXZ / uFoamCellSize));
-  foamBreak *= mix(1.0, smoothstep(0.35, 0.75, foamCell), foamMidBand * uFoamBreakup);
-  float detailLo = mix(0.48, 0.55, foamMidBand * uFoamBreakup);
-  float detailHi = mix(0.69, 0.78, foamMidBand * uFoamBreakup);
-  foamBreak *= smoothstep(detailLo - detailAa, detailHi + detailAa, foamDetail);
-  float whitecap = crest * steep * rising * convex * foamBreak * uFoamStrength *
-    (1.0 + uOpeningArt * 0.1);
-  whitecap = smoothstep(0.012, 0.14, whitecap) * 0.78;
-  whitecap *= 1.0 - smoothstep(190.0, 390.0, dist);
-  vec3 foamColor = uColorFoam;
-  // Bioluminescent cyan-blue tint on wave crests at night
-  foamColor = mix(foamColor, vec3(0.35, 0.96, 0.88), uNightBlend * 0.5);
-  col = mix(col, foamColor, clamp(whitecap, 0.0, 0.9));
-  // Subtle self-luminous emission on night whitecaps
-  col += vec3(0.10, 0.75, 0.70) * (whitecap * uNightBlend * 0.38);
+  float physCap = crest * steep * rising * convex;
+  float jacFold = uHasField > 0.5 ? smoothstep(0.66, 0.22, detA) * smoothstep(-0.1, 0.45, vH) : 0.0;
 
-  // --- 5. hull/buoy foam collar: biased depth difference vs the prepass ---
-  // For a visible ocean fragment, any ink solid at this pixel is BEHIND the
-  // water surface (else the solid would own the pixel). gap > 0 is how far
-  // the submerged solid sits below the surface. uRingBias pushes the solid
-  // side a few centimeters deeper so pixels grazing the hull's lower edge
-  // can never straddle the collar window — no z-fight teeth along the hull.
-  // The collar is broken into chunky time-quantized arcs (a few per hull):
-  // darkened contact water, foam chunks denser near the contact, sparse
-  // outer flecks. Never a solid slab, never concentric rings.
-  // NOTE: three.js render-target rows line up with gl_FragCoord — sample
-  // UNFLIPPED. (A V-flip here mirrors the foam mask across the screen middle
-  // and paints phantom foam sheets above every hull.)
+  float foamMidBand = smoothstep(30.0, 60.0, dist) * (1.0 - smoothstep(190.0, 390.0, dist));
+  float macroBreak = 1.0;
+  if (uHasField > 0.5) {
+    float patchN = textureLod(uTN, vOrigXZ * 0.018 + uTime * 0.003, 1.0).x;
+    macroBreak = mix(1.0, smoothstep(0.32, 0.72, patchN), foamMidBand * max(uFoamBreakup, 0.4));
+  } else {
+    float cellN = hash12(floor(vOrigXZ / max(uFoamCellSize, 1.0)));
+    macroBreak = mix(1.0, smoothstep(0.35, 0.75, cellN), foamMidBand * max(uFoamBreakup, 0.4));
+  }
+
+  float whitecapAmt = clamp((physCap * 1.15 + jacFold * 0.68) * uFoamStrength * macroBreak * (1.0 + uOpeningArt * 0.1), 0.0, 1.0);
+  whitecapAmt *= 1.0 - smoothstep(190.0, 390.0, dist);
+
+  float kFoam = clamp(whitecapAmt * 0.92 + ringBand * 0.85, 0.0, 1.0);
+  float foamLod = clamp(log2(max(dist * 0.0011 * 1024.0 * 0.85, 1.0)), 0.0, 6.0);
+  float ft = kFoam > 0.01 ? foamTex(vOrigXZ * 2.6, kFoam, foamLod) * smoothstep(0.0, 0.22, kFoam) : 0.0;
+  ft *= mix(1.0, 0.6, smoothstep(20.0, 160.0, dist));
+
+  vec3 sunLitFoam = mix(vec3(0.95, 0.92, 0.86) * (0.45 + 0.55 * max(dot(N, sunDir), 0.0)), vec3(0.28, 0.46, 0.58), uNightBlend);
+  vec3 foamColor = mix(foamLin * sunLitFoam, vec3(0.14, 0.88, 0.82), uNightBlend * 0.55);
+  col = mix(col, foamColor, clamp(ft * 0.88, 0.0, 0.92));
+  col += vec3(0.06, 0.52, 0.48) * (ft * uNightBlend * 0.42);
+
+  // Organic hull/buoy contact collar (UNFLIPPED uDepthTex — NO square blocks!)
   if (dist < uRingMaxDist) {
     vec2 suv = gl_FragCoord.xy / uResolution;
     float solidDepth = texture2D(uDepthTex, suv).x;
     float solidViewZ = perspectiveDepthToViewZ(solidDepth, uCameraNear, uCameraFar) - uRingBias;
-    float gap = vViewZ - solidViewZ; // slant meters from surface to (biased) solid
+    float gap = vViewZ - solidViewZ;
     if (gap > 0.0 && gap < uRingContact) {
-      col *= uRingContactShade; // darkened contact water seats the hull
-    } else if (gap > 0.0 && gap < uFoamRingWidth) {
-      // chunky arcs hugging the contact, denser toward the hull
-      float tqR = floor(uTime * uFoamRingFps);
-      float ch = hash12(floor(vOrigXZ / uRingChunk) + tqR * 0.317);
-      float edgeF = (gap - uRingContact) / max(uFoamRingWidth - uRingContact, 1e-3);
-      if (ch > uFoamRingBreak + edgeF * 0.15) {
-        vec3 hullFoam = mix(uColorFoam, vec3(0.38, 1.0, 0.92), uNightBlend * 0.7);
-        col = hullFoam;
-        col += vec3(0.15, 0.88, 0.82) * (uNightBlend * 0.45);
-      }
+      col *= uRingContactShade;
     } else if (gap > 0.0 && gap < uFoamRingWidth + uFoamRingOuter) {
-      // sparse outer flecks, same chunk grid, offset phase
-      float tqR = floor(uTime * uFoamRingFps);
-      float ch = hash12(floor(vOrigXZ / uRingChunk + 7.7) + tqR * 0.41);
-      if (ch > 0.84) {
-        vec3 fleckCol = mix(col, uColorFoam, 0.85);
-        fleckCol += vec3(0.12, 0.78, 0.74) * (uNightBlend * 0.35);
-        col = fleckCol;
+      float edgeT = clamp((gap - uRingContact) / max(uFoamRingWidth + uFoamRingOuter - uRingContact, 1e-3), 0.0, 1.0);
+      float organicK = clamp((1.0 - edgeT) * (1.05 - uFoamRingBreak * 0.35), 0.0, 1.0);
+      float organicLace = foamTex(vOrigXZ * 2.4 + vec2(uTime * 0.15, -uTime * 0.11), organicK, 0.0);
+      float collarMask = smoothstep(0.18, 0.72, organicLace) * (1.0 - smoothstep(0.55, 1.0, edgeT));
+      if (collarMask > 0.01) {
+        vec3 hullFoam = mix(foamColor, vec3(0.16, 0.96, 0.88), uNightBlend * 0.65);
+        col = mix(col, hullFoam, clamp(collarMask * 0.92, 0.0, 0.92));
+        col += vec3(0.08, 0.62, 0.58) * (collarMask * uNightBlend * 0.45);
       }
     }
   }
 
-  // Continuous material collapse prevents a second graphic horizon band.
-  // The fog tint warms toward the sun azimuth so the sea horizon meets the
-  // sky dome's warm haze without a value seam.
+  // Distance horizon haze matching tSky horizon seamlessly
   float fog = smoothstep(uFogStart, uFogFar, dist);
-  vec3 fogTint = mix(uColorHorizon, uColorSunWarm, sunLane * 0.55);
-  col = mix(col, fogTint, fog);
+  vec3 horizonSample = skyMap(normalize(vec3(rd.x, 0.016, rd.z)), 2.2);
+  col = mix(col, horizonSample, fog * 0.92);
 
-  gl_FragColor = vec4(col, 1.0);
-  #include <colorspace_fragment>
+  // Subtle close glint boost in sun lane without hard star stickers
+  col += sparkleLin * (pwCore * 0.002 * pow(specAlign, pwCore * 0.65)) * pathAniso * F * 0.15;
+
+  gl_FragColor = vec4(max(col, 0.0), 1.0);
 }
 `;
 
@@ -554,50 +518,86 @@ void main() {
 
 export class Ocean {
   readonly object: THREE.Object3D;
-  /** Every tunable, exposed for the screenshot tuning pass. */
   readonly uniforms: Record<string, THREE.IUniform>;
 
   private readonly mesh: THREE.Mesh;
+  private readonly fallbackTex: THREE.DataTexture;
 
-  private readonly dayDeep = new THREE.Color(PALETTE.waterDeep);
-  private readonly dayMid = new THREE.Color(PALETTE.waterMid).lerp(new THREE.Color(PALETTE.waterDeep), 0.4);
-  private readonly dayCrest = new THREE.Color(PALETTE.waterCrest).lerp(new THREE.Color(PALETTE.waterMid), 0.65);
-  private readonly dayFoam = new THREE.Color(PALETTE.foam);
-  private readonly daySparkle = new THREE.Color(PALETTE.sparkle);
-  private readonly dayHorizon = new THREE.Color(PALETTE.skyHorizon);
-  private readonly daySkyMid = new THREE.Color(PALETTE.skyMid);
-  private readonly daySkyZenith = new THREE.Color(PALETTE.skyZenith);
+  private readonly dayDeep = new THREE.Color().setHex(PALETTE.waterDeep, THREE.NoColorSpace);
+  private readonly dayMid = new THREE.Color().setHex(PALETTE.waterMid, THREE.NoColorSpace).lerp(
+    new THREE.Color().setHex(PALETTE.waterDeep, THREE.NoColorSpace),
+    0.4,
+  );
+  private readonly dayCrest = new THREE.Color().setHex(PALETTE.waterCrest, THREE.NoColorSpace).lerp(
+    new THREE.Color().setHex(PALETTE.waterMid, THREE.NoColorSpace),
+    0.65,
+  );
+  private readonly dayFoam = new THREE.Color().setHex(PALETTE.foam, THREE.NoColorSpace);
+  private readonly daySparkle = new THREE.Color().setHex(PALETTE.sparkle, THREE.NoColorSpace);
+  private readonly dayHorizon = new THREE.Color().setHex(PALETTE.skyHorizon, THREE.NoColorSpace);
+  private readonly daySkyMid = new THREE.Color().setHex(PALETTE.skyMid, THREE.NoColorSpace);
+  private readonly daySkyZenith = new THREE.Color().setHex(PALETTE.skyZenith, THREE.NoColorSpace);
   private readonly daySunWarm = new THREE.Color(1.0, 0.88, 0.62);
   private readonly daySunDir = new THREE.Vector3(PALETTE.sunDir[0], PALETTE.sunDir[1], PALETTE.sunDir[2]).normalize();
+  private readonly dayVisualSunDir = VISIBLE_SUN_DIR.clone();
 
-  private readonly nightDeep = new THREE.Color(NIGHT_PALETTE.waterDeep);
-  private readonly nightMid = new THREE.Color(NIGHT_PALETTE.waterMid);
-  private readonly nightCrest = new THREE.Color(NIGHT_PALETTE.waterCrest);
-  private readonly nightFoam = new THREE.Color(NIGHT_PALETTE.foam);
-  private readonly nightSparkle = new THREE.Color(NIGHT_PALETTE.sparkle);
-  private readonly nightHorizon = new THREE.Color(NIGHT_PALETTE.skyHorizon);
-  private readonly nightSkyMid = new THREE.Color(NIGHT_PALETTE.skyMid);
-  private readonly nightSkyZenith = new THREE.Color(NIGHT_PALETTE.skyZenith);
-  private readonly nightSunWarm = new THREE.Color(NIGHT_PALETTE.sunWarm);
-  private readonly nightSunDir = new THREE.Vector3(NIGHT_PALETTE.moonDir[0], NIGHT_PALETTE.moonDir[1], NIGHT_PALETTE.moonDir[2]).normalize();
+  private readonly nightDeep = new THREE.Color().setHex(NIGHT_PALETTE.waterDeep, THREE.NoColorSpace);
+  private readonly nightMid = new THREE.Color().setHex(NIGHT_PALETTE.waterMid, THREE.NoColorSpace);
+  private readonly nightCrest = new THREE.Color().setHex(NIGHT_PALETTE.waterCrest, THREE.NoColorSpace);
+  private readonly nightFoam = new THREE.Color().setHex(NIGHT_PALETTE.foam, THREE.NoColorSpace);
+  private readonly nightSparkle = new THREE.Color().setHex(NIGHT_PALETTE.sparkle, THREE.NoColorSpace);
+  private readonly nightHorizon = new THREE.Color().setHex(NIGHT_PALETTE.skyHorizon, THREE.NoColorSpace);
+  private readonly nightSkyMid = new THREE.Color().setHex(NIGHT_PALETTE.skyMid, THREE.NoColorSpace);
+  private readonly nightSkyZenith = new THREE.Color().setHex(NIGHT_PALETTE.skyZenith, THREE.NoColorSpace);
+  private readonly nightSunWarm = new THREE.Color().setHex(NIGHT_PALETTE.sunWarm, THREE.NoColorSpace);
+  private readonly nightSunDir = new THREE.Vector3(
+    NIGHT_PALETTE.moonDir[0],
+    NIGHT_PALETTE.moonDir[1],
+    NIGHT_PALETTE.moonDir[2],
+  ).normalize();
+
+  private currentTime = 0;
+  private ringX = 0;
+  private ringZ = 0;
+  private ringStartTime = -100;
+  private ringStrength = 0;
+  private denseCells: number;
+  private denseCell: number;
+  private attachedField: OceanField | null = null;
 
   constructor(opts: {
     depthTexture: THREE.Texture;
     cameraNear: number;
     cameraFar: number;
     quality?: RenderQualityMode;
+    oceanField?: OceanField;
   }) {
     const quality = opts.quality ?? 'auto';
     const performance = quality === 'performance';
     const high = quality === 'high';
+    this.denseCells = performance ? 160 : 320;
+    this.denseCell = (DENSE_HALF * 2) / this.denseCells;
     const sun = PALETTE.sunDir;
-    const deepColor = new THREE.Color(PALETTE.waterDeep);
-    const originalMidColor = new THREE.Color(PALETTE.waterMid);
-    const midColor = originalMidColor.clone().lerp(deepColor, 0.4);
-    const crestColor = new THREE.Color(PALETTE.waterCrest).lerp(originalMidColor, 0.65);
+    const deepColor = this.dayDeep.clone();
+    const midColor = this.dayMid.clone();
+    const crestColor = this.dayCrest.clone();
+
+    this.fallbackTex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1, THREE.RGBAFormat);
+    this.fallbackTex.needsUpdate = true;
+
     this.uniforms = {
       uTime: { value: 0 },
       uOpeningArt: { value: 0 },
+      uSubmersion: { value: 0 },
+
+      uTN: { value: this.fallbackTex },
+      uTA: { value: this.fallbackTex },
+      uTB: { value: this.fallbackTex },
+      uTCau: { value: this.fallbackTex },
+      uTSky: { value: this.fallbackTex },
+      uHasField: { value: 0 },
+      uLandingRing: { value: new THREE.Vector4(0, 0, 0, 0) },
+
       uDepthTex: { value: opts.depthTexture },
       uResolution: { value: new THREE.Vector2(1, 1) },
       uCameraNear: { value: opts.cameraNear },
@@ -628,7 +628,7 @@ export class Ocean {
       uFoamBreakup: { value: performance ? 0.4 : high ? 0.65 : 0.5 },
       uFoamCellSize: { value: 3.5 },
       uFresnelStrength: { value: 0.45 },
-      uFresnelMax: { value: 0.5 },
+      uFresnelMax: { value: 0.88 },
       uSunSlopeLight: { value: 1.5 },
 
       uFoamRingWidth: { value: 1.6 },
@@ -647,15 +647,14 @@ export class Ocean {
       uColorDeep: { value: deepColor },
       uColorMid: { value: midColor },
       uColorCrest: { value: crestColor },
-      uColorFoam: { value: new THREE.Color(PALETTE.foam) },
-      uColorSparkle: { value: new THREE.Color(PALETTE.sparkle) },
-      uColorHorizon: { value: new THREE.Color(PALETTE.skyHorizon) },
-      uColorSkyMid: { value: new THREE.Color(PALETTE.skyMid) },
-      uColorSkyZenith: { value: new THREE.Color(PALETTE.skyZenith) },
-      // Warm cream sun-path tint — a touch warmer than the sky dome's horizon
-      // wash so the water lane reads as the accent, never green over cyan.
-      uColorSunWarm: { value: new THREE.Color(1.0, 0.88, 0.62) },
+      uColorFoam: { value: this.dayFoam.clone() },
+      uColorSparkle: { value: this.daySparkle.clone() },
+      uColorHorizon: { value: this.dayHorizon.clone() },
+      uColorSkyMid: { value: this.daySkyMid.clone() },
+      uColorSkyZenith: { value: this.daySkyZenith.clone() },
+      uColorSunWarm: { value: this.daySunWarm.clone() },
       uSunDir: { value: new THREE.Vector3(sun[0], sun[1], sun[2]).normalize() },
+      uVisualSunDir: { value: this.dayVisualSunDir.clone() },
       uNightBlend: { value: 0.0 },
     };
 
@@ -667,30 +666,85 @@ export class Ocean {
         OCEAN_FINE_DETAIL: performance ? 0 : 1,
         OCEAN_GLINT_MICRO: high ? 1 : 0,
       },
-      side: THREE.FrontSide,
+      side: THREE.DoubleSide,
       transparent: false,
       depthWrite: true,
+      toneMapped: false,
     });
 
-    this.mesh = new THREE.Mesh(buildOceanGeometry(), material);
+    this.mesh = new THREE.Mesh(buildOceanGeometry(this.denseCells), material);
     this.mesh.name = 'ocean';
     this.mesh.frustumCulled = false;
     this.object = this.mesh;
+
+    if (opts.oceanField) {
+      this.attachOceanField(opts.oceanField);
+    }
+  }
+
+  attachOceanField(field: OceanField): void {
+    this.attachedField = field;
+    this.uniforms.uTN.value = field.textures.tN;
+    this.uniforms.uTA.value = field.textures.tA;
+    this.uniforms.uTB.value = field.textures.tB;
+    this.uniforms.uTCau.value = field.textures.tCau;
+    this.uniforms.uTSky.value = field.textures.tSky;
+    this.uniforms.uHasField.value = 1;
+    setToonOceanField(field);
+  }
+
+  triggerLandingRing(x: number, z: number, strength: number): void {
+    this.ringX = x;
+    this.ringZ = z;
+    this.ringStartTime = this.currentTime;
+    this.ringStrength = Math.max(0, Math.min(2.0, strength));
+    (this.uniforms.uLandingRing.value as THREE.Vector4).set(
+      this.ringX,
+      this.ringZ,
+      0,
+      this.ringStrength * 0.55,
+    );
+  }
+
+  setSubmersion(depth01: number): void {
+    this.uniforms.uSubmersion.value = Math.max(0, Math.min(1, depth01));
   }
 
   update(t: number, camPos: THREE.Vector3): void {
+    this.currentTime = t;
     this.uniforms.uTime.value = t;
-    // Snap to the dense-cell world grid: vertices land on fixed world
-    // positions forever, so the mesh follows the camera without swimming.
-    const sx = Math.round(camPos.x / DENSE_CELL) * DENSE_CELL;
-    const sz = Math.round(camPos.z / DENSE_CELL) * DENSE_CELL;
+    setToonTime(t);
+
+    if (this.attachedField?.isSoftwareGl && this.denseCells > 160) {
+      this.denseCells = 160;
+      this.denseCell = (DENSE_HALF * 2) / this.denseCells;
+      const nextGeo = buildOceanGeometry(this.denseCells);
+      this.mesh.geometry.dispose();
+      this.mesh.geometry = nextGeo;
+    }
+
+    if (this.ringStrength > 0.001 && t >= this.ringStartTime) {
+      const age = t - this.ringStartTime;
+      const amp = this.ringStrength * 0.55 * Math.exp(-age * 0.85);
+      if (amp < 0.002) {
+        this.ringStrength = 0;
+        (this.uniforms.uLandingRing.value as THREE.Vector4).set(this.ringX, this.ringZ, 0, 0);
+      } else {
+        (this.uniforms.uLandingRing.value as THREE.Vector4).set(this.ringX, this.ringZ, age * 2.4, amp);
+      }
+    } else if (t < this.ringStartTime) {
+      this.ringStrength = 0;
+      (this.uniforms.uLandingRing.value as THREE.Vector4).set(0, 0, 0, 0);
+    }
+
+    const sx = Math.round(camPos.x / this.denseCell) * this.denseCell;
+    const sz = Math.round(camPos.z / this.denseCell) * this.denseCell;
     this.mesh.position.set(sx, 0, sz);
   }
 
   setResolution(deviceW: number, deviceH: number, fovYDegrees?: number): void {
     (this.uniforms.uResolution.value as THREE.Vector2).set(deviceW, deviceH);
     if (fovYDegrees && deviceH > 0) {
-      // meters per pixel at 1 m distance — drives per-octave cell retirement
       this.uniforms.uPixelScale.value =
         (2 * Math.tan((fovYDegrees * Math.PI) / 360)) / deviceH;
     }
@@ -711,6 +765,7 @@ export class Ocean {
     (this.uniforms.uColorSkyZenith.value as THREE.Color).lerpColors(this.daySkyZenith, this.nightSkyZenith, clamped);
     (this.uniforms.uColorSunWarm.value as THREE.Color).lerpColors(this.daySunWarm, this.nightSunWarm, clamped);
     (this.uniforms.uSunDir.value as THREE.Vector3).lerpVectors(this.daySunDir, this.nightSunDir, clamped).normalize();
+    (this.uniforms.uVisualSunDir.value as THREE.Vector3).lerpVectors(this.dayVisualSunDir, this.nightSunDir, clamped).normalize();
 
     setToonTimeOfDay(tod, clamped);
     setLighthouseTimeOfDay(tod, clamped);

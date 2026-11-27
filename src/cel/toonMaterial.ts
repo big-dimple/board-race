@@ -1,21 +1,17 @@
 /**
- * toonMaterial.ts — THE cel surface shader.
+ * toonMaterial.ts — Linear HDR Stylized 3-Layer cel surface shader.
  *
- * One baked sun direction (no three.js lights, no PBR, no env maps):
- *   diffuse   = NdotL quantized through an analytic 8-band step (hard bands)
- *   rim       = fresnel through a hard step threshold
- *   specular  = Blinn half-vector through two hard step thresholds
- *   fog       = two hard distance bands toward the horizon color
- * Everything is a step — if it reads smooth/photographic, it's a bug.
- *
- * Color pipeline: palette hex values are loaded verbatim (NoColorSpace) and
- * the shader writes straight to the composer target (NoToneMapping, no
- * OutputPass), so authored palette colors are exactly what you see.
+ * Color pipeline: THREE.ColorManagement.enabled = false, so palette hex values
+ * are loaded verbatim into uniforms and converted to Linear HDR via toLin()
+ * inside the shader before lighting, wetness, underwater caustics, and haze.
+ * Outputs Linear HDR for the AgX/ACES cinema post pipeline.
  */
 import * as THREE from 'three';
 import { PALETTE } from '../core/palette';
 import { NIGHT_PALETTE } from '../core/nightPalette';
 import type { TimeOfDay } from '../core/timeOfDay';
+import { WAVES_GLSL } from '../water/waves';
+import type { OceanField } from '../water/oceanField';
 
 /** The ONE light direction: world space, pointing TOWARD the sun/moon. Shared by sky, water spec and every toon material. */
 export const SUN_DIR: THREE.Vector3 = new THREE.Vector3(
@@ -46,7 +42,7 @@ export interface ToonOptions {
   vertexColors?: boolean;
 }
 
-/** Palette hex → THREE.Color with NO color-space conversion (verbatim to screen, see header). */
+/** Palette hex -> THREE.Color verbatim (sRGB numbers converted in-shader via toLin). */
 function flat(hex: number): THREE.Color {
   return new THREE.Color().setHex(hex, THREE.NoColorSpace);
 }
@@ -54,17 +50,24 @@ function flat(hex: number): THREE.Color {
 const daySunDir = new THREE.Vector3(PALETTE.sunDir[0], PALETTE.sunDir[1], PALETTE.sunDir[2]).normalize();
 const nightMoonDir = new THREE.Vector3(NIGHT_PALETTE.moonDir[0], NIGHT_PALETTE.moonDir[1], NIGHT_PALETTE.moonDir[2]).normalize();
 
+const fallbackCauTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+fallbackCauTex.needsUpdate = true;
+
 const sharedSunDir = SUN_DIR;
 const sharedSkyMid = flat(PALETTE.skyMid);
 const sharedShadowFloor = flat(0x1e1b3a);
 const sharedUpTintColor = flat(PALETTE.skyHorizon);
 const sharedFogColor = flat(PALETTE.skyHorizon);
 const sharedNightBlend = { value: 0.0 };
+const sharedWetness = { value: 0.0 };
+const sharedTime = { value: 0.0 };
+const sharedCauTex: THREE.IUniform<THREE.Texture> = { value: fallbackCauTex };
+const sharedHasCau = { value: 0.0 };
 
 const daySkyMid = flat(PALETTE.skyMid);
 const nightSkyMid = flat(NIGHT_PALETTE.skyMid);
 const dayShadowFloor = flat(0x1e1b3a);
-const nightShadowFloor = flat(0x14223d); // rich dark navy floor, preserves character & boat details
+const nightShadowFloor = flat(0x14223d);
 const dayUpTintColor = flat(PALETTE.skyHorizon);
 const nightUpTintColor = flat(0x2a4e78);
 const dayFogColor = flat(PALETTE.skyHorizon);
@@ -83,6 +86,24 @@ export function setToonTimeOfDay(tod: TimeOfDay, blend?: number): void {
 
 export function updateToonTimeOfDay(tod: TimeOfDay, blend?: number): void {
   setToonTimeOfDay(tod, blend);
+}
+
+export function setToonOceanField(field: OceanField | null): void {
+  if (field) {
+    sharedCauTex.value = field.textures.tCau;
+    sharedHasCau.value = 1.0;
+  } else {
+    sharedCauTex.value = fallbackCauTex;
+    sharedHasCau.value = 0.0;
+  }
+}
+
+export function setPlayerWetness(wetness: number): void {
+  sharedWetness.value = Math.max(0, Math.min(1, wetness));
+}
+
+export function setToonTime(time: number): void {
+  sharedTime.value = time;
 }
 
 const vertexShader = /* glsl */ `
@@ -108,9 +129,6 @@ void main() {
   #include <skinnormal_vertex>
   #include <skinning_vertex>
 
-  // World-space normal for the sun dot / up-tint / rim / spec.
-  // mat3(modelMatrix) assumes uniform scale, which holds for every mesh in
-  // this project (boats, riders, buoys are built with uniform scales).
   vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
   vec4 worldPos = modelMatrix * vec4(transformed, 1.0);
   vWorldPos = worldPos.xyz;
@@ -126,28 +144,34 @@ const fragmentShader = /* glsl */ `
 uniform sampler2D uMap;
 varying vec2 vUv;
 #endif
-uniform vec3 uColor;            // flat albedo
-uniform vec3 uSunDir;           // world-space direction TOWARD the sun (normalized)
-uniform vec3 uSkyMid;           // shadow-side hue source
-uniform float uShadowTint;      // 0..1 how far shadows hue-shift toward uSkyMid
-uniform vec3 uShadowFloor;      // absolute darkest a toon surface may render
-uniform vec3 uRimColor;         // fresnel rim color (default: palette.sparkle)
+uniform vec3 uColor;
+uniform vec3 uSunDir;
+uniform vec3 uSkyMid;
+uniform float uShadowTint;
+uniform vec3 uShadowFloor;
+uniform vec3 uRimColor;
 uniform float uRimStrength;
 uniform float uRimPower;
-uniform float uRimThreshold;    // hard step on the fresnel term
-uniform vec3 uSpecColor;        // banded specular color (default: white)
-uniform float uSpecPower;       // Blinn shininess
-uniform float uSpecThreshold;   // hard step for the broad band
-uniform float uSpecThreshold2;  // hard step for the tighter hot core
+uniform float uRimThreshold;
+uniform vec3 uSpecColor;
+uniform float uSpecPower;
+uniform float uSpecThreshold;
+uniform float uSpecThreshold2;
 uniform vec3 uEmissive;
 uniform float uEmissiveIntensity;
-uniform vec3 uUpTintColor;      // matcap-ish sky tint for up-facing normals
-uniform float uUpTint;          // strength of that tint (0 disables)
-uniform vec3 uFogColor;         // palette.skyHorizon
-uniform float uFogBand1;        // distance (m) of the first fog step
-uniform float uFogBand2;        // distance (m) of the second fog step
-uniform float uFogStrength;     // overall fog multiplier
-uniform float uNightBlend;      // 0.0 = day, 1.0 = night
+uniform vec3 uUpTintColor;
+uniform float uUpTint;
+uniform vec3 uFogColor;
+uniform float uFogBand1;
+uniform float uFogBand2;
+uniform float uFogStrength;
+uniform float uNightBlend;
+
+uniform float uWetness;
+uniform float uPlayerWetness;
+uniform float uTime;
+uniform sampler2D uCauTex;
+uniform float uHasCau;
 
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
@@ -155,16 +179,32 @@ varying vec3 vWorldPos;
 varying vec3 vVertexColor;
 #endif
 
+${WAVES_GLSL}
+
+vec3 toLin(vec3 c) {
+  return pow(max(c, 0.0), vec3(2.2));
+}
+
 void main() {
   vec3 N = normalize(vWorldNormal);
-  vec3 V = normalize(cameraPosition - vWorldPos); // world-space view dir
-  vec3 L = uSunDir;                               // already normalized
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  vec3 L = normalize(uSunDir);
 
-  // ------------------------------------------------------------------
-  // DIFFUSE — NdotL wrapped to 0..1 and quantized through the same eight
-  // authored levels as the former 1D ramp. Analytic steps remove a texture
-  // fetch from every toon fragment while preserving the hard band boundaries.
-  // ------------------------------------------------------------------
+  vec3 albedo = toLin(uColor);
+  #ifdef USE_ALBEDO_MAP
+  albedo *= toLin(texture2D(uMap, vUv).rgb);
+  #endif
+  #ifdef USE_VERTEX_COLOR
+  albedo *= toLin(vVertexColor);
+  #endif
+
+  float seaH = waveHeight(vWorldPos.xz, uTime);
+  float dep = seaH - vWorldPos.y;
+  float under = smoothstep(-0.02, 0.06, dep);
+  float splashWet = smoothstep(0.22, -0.02, -dep) * 0.65;
+  float wet = clamp(max(max(uWetness, uPlayerWetness), splashWet), 0.0, 1.0);
+
+  // Layer 1: 8-band cel diffuse in Linear HDR with hue-shifted shadow
   float ndl = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
   float band = 0.46
     + step(0.125, ndl) * 0.08
@@ -175,74 +215,79 @@ void main() {
     + step(0.750, ndl) * 0.07
     + step(0.875, ndl) * 0.07;
 
-  // Shadow side hue-shifts toward the sky color so it stays colorful
-  // (never gray, never black). "band" only ever takes the authored discrete
-  // levels, so this mix is still a set of perfectly hard steps.
-  vec3 albedo = uColor;
-  #ifdef USE_ALBEDO_MAP
-  albedo *= texture2D(uMap, vUv).rgb;
-  #endif
-  #ifdef USE_VERTEX_COLOR
-  albedo *= vVertexColor;
-  #endif
   float shadowTintEffective = mix(uShadowTint, 0.55, uNightBlend);
-  vec3 shadowAlbedo = albedo * mix(vec3(1.0), uSkyMid, shadowTintEffective);
+  vec3 skyMidLin = toLin(uSkyMid);
+  vec3 shadowAlbedo = albedo * mix(vec3(1.0), skyMidLin, shadowTintEffective);
+  shadowAlbedo += albedo * vec3(0.018, 0.036, 0.072) * uNightBlend;
 
-  // Night ambient base lift: ensures character skin & boat silhouettes
-  // maintain vivid contrast and color identity without turning muddy.
-  shadowAlbedo += albedo * vec3(0.06, 0.10, 0.16) * uNightBlend;
+  vec3 sunGain = mix(vec3(1.16, 1.08, 0.96), vec3(0.60, 0.72, 0.94), uNightBlend);
+  vec3 color = mix(shadowAlbedo, albedo * sunGain, band);
 
-  vec3 color = mix(shadowAlbedo, albedo, band);
+  // Layer 2: Hemisphere sky/ocean bounce + crisp upward tint + shadow floor
+  vec3 upTintLin = toLin(uUpTintColor);
+  vec3 skyBounce = mix(upTintLin, vec3(0.14, 0.30, 0.58), 0.35);
+  skyBounce = mix(skyBounce, vec3(0.035, 0.09, 0.22), uNightBlend);
+  vec3 oceanBounce = mix(vec3(0.028, 0.13, 0.16), vec3(0.012, 0.055, 0.095), uNightBlend);
+  vec3 hemi = mix(oceanBounce, skyBounce, N.y * 0.5 + 0.5);
+  color += albedo * hemi * 0.28;
 
-  // ------------------------------------------------------------------
-  // MATCAP-ISH UP TINT — one hard step on upward-facing normals, faking
-  // the sky bounce a matcap would give. Flat and graphic, strength subtle.
-  // ------------------------------------------------------------------
   float up = step(mix(0.72, 0.65, uNightBlend), N.y) * (uUpTint + 0.04 * uNightBlend);
-  color = mix(color, uUpTintColor, up);
+  color = mix(color, upTintLin * 1.08, up);
+  color = max(color, toLin(uShadowFloor));
 
-  // ------------------------------------------------------------------
-  // SHADOW FLOOR — hard per-channel clamp at a dark indigo/navy minimum.
-  // Nothing toon-shaded may render as a dead black void: even the darkest
-  // band on the darkest albedo (ink) keeps a readable hue.
-  // ------------------------------------------------------------------
-  color = max(color, uShadowFloor);
-
-  // ------------------------------------------------------------------
-  // BANDED SPECULAR — Blinn half-vector through two hard thresholds:
-  // a broad band plus a tighter hot core. Crisp cartoon highlight SHAPES
-  // with zero smooth falloff.
-  // ------------------------------------------------------------------
+  // Layer 3: Banded specular + wet surface sheen + warm/cool Fresnel rim + emissive
   vec3 H = normalize(L + V);
   float spec = pow(max(dot(N, H), 0.0), uSpecPower);
   float specBand = step(uSpecThreshold, spec) * 0.45
                  + step(uSpecThreshold2, spec) * 0.55;
-  vec3 specColorEffective = mix(uSpecColor, vec3(0.82, 0.94, 1.0), uNightBlend * 0.5);
-  color += specColorEffective * specBand;
+  vec3 specColLin = mix(toLin(uSpecColor) * 1.45, vec3(0.68, 0.90, 1.20), uNightBlend * 0.5);
+  color += specColLin * specBand;
 
-  // ------------------------------------------------------------------
-  // FRESNEL RIM — pow(1 - NdotV, rimPower) through a hard step.
-  // In night mode: enhanced cold-cyan moonlight rim lighting.
-  // ------------------------------------------------------------------
+  // Wetness darkens porous/painted albedo slightly and adds crisp specular sheen
+  color *= mix(1.0, 0.74, wet * 0.65);
+  float wetSheen = pow(max(dot(N, H), 0.0), 22.0) * wet * 0.50;
+  color += mix(vec3(1.15, 0.94, 0.68), vec3(0.45, 0.82, 1.15), uNightBlend) * wetSheen;
+
   float fresnel = pow(1.0 - max(dot(N, V), 0.0), mix(uRimPower, 2.2, uNightBlend));
   float rimThresh = mix(uRimThreshold, 0.50, uNightBlend);
   float rim = step(rimThresh, fresnel) * (uRimStrength + 0.35 * uNightBlend);
-  vec3 nightRimHue = vec3(0.42, 0.92, 1.0); // cold cyan rim
-  vec3 effectiveRimColor = mix(uRimColor, nightRimHue, uNightBlend * 0.85);
+  vec3 dayRimWarm = mix(toLin(uRimColor), vec3(1.30, 0.92, 0.50), 0.35);
+  vec3 nightRimHue = vec3(0.18, 0.82, 1.12);
+  vec3 effectiveRimColor = mix(dayRimWarm, nightRimHue, uNightBlend * 0.85);
   color += effectiveRimColor * rim;
 
-  // ------------------------------------------------------------------
-  // EMISSIVE — flat add (boost glows, gate lights, etc).
-  // ------------------------------------------------------------------
-  color += uEmissive * uEmissiveIntensity;
+  color += toLin(uEmissive) * uEmissiveIntensity * 1.35;
 
-  // ------------------------------------------------------------------
-  // FOG — two hard distance bands toward the horizon color.
-  // Banded, not smooth: aerial perspective as a graphic device.
-  // ------------------------------------------------------------------
+  // Below live wave height: Beer-Lambert teal absorption + tCau caustics
+  if (under > 0.001) {
+    float subDepth = max(dep, 0.0);
+    vec3 ab = exp(-vec3(0.30, 0.085, 0.10) * subDepth * 1.2);
+    float cau = 1.0;
+    if (uHasCau > 0.5) {
+      vec2 sunW = normalize(vec2(L.x, L.z) + vec2(1e-5)) * 0.4;
+      vec2 q = vWorldPos.xz - sunW * subDepth;
+      float lodC = clamp(1.2 + subDepth * 0.22, 0.0, 4.0);
+      float cA = textureLod(uCauTex, q / 5.7, lodC).x;
+      float cB = textureLod(uCauTex, mat2(0.8, 0.6, -0.6, 0.8) * q / (5.7 * 1.73) + 0.37, lodC).x;
+      cau = pow(max(cA * 0.55 + cB * 0.55, 0.0), 1.5);
+    }
+    vec3 sunWater = mix(vec3(0.82, 0.98, 0.88), vec3(0.16, 0.42, 0.52), uNightBlend);
+    vec3 underCol = albedo * ab * (
+      sunWater * (0.45 + 0.55 * max(dot(N, L), 0.0)) * mix(0.62, cau, 0.72) +
+      vec3(0.015, 0.068, 0.078)
+    );
+    color = mix(color, underCol, under);
+  }
+
+  // Smooth exponential horizon haze matching sky/ocean horizon
   float dist = distance(vWorldPos, cameraPosition);
-  float fog = (step(uFogBand1, dist) * 0.35 + step(uFogBand2, dist) * 0.45) * uFogStrength;
-  color = mix(color, uFogColor, min(fog, 1.0));
+  float fogExp = (1.0 - exp(-max(dist - 40.0, 0.0) * 0.00085)) * uFogStrength;
+  vec3 fogLin = mix(
+    toLin(uFogColor) * mix(1.02, 0.85, uNightBlend),
+    mix(vec3(0.45, 0.48, 0.50), vec3(0.012, 0.032, 0.082), uNightBlend),
+    0.35
+  );
+  color = mix(color, fogLin, clamp(fogExp, 0.0, 0.88));
 
   gl_FragColor = vec4(color, 1.0);
 }
@@ -258,13 +303,13 @@ export function createToonMaterial(opts: ToonOptions): THREE.ShaderMaterial {
     name: 'CelToon',
     defines: { ...(opts.vertexColors ? { USE_VERTEX_COLOR: 1 } : {}), ...(opts.map ? { USE_ALBEDO_MAP: 1 } : {}) },
     vertexColors: opts.vertexColors ?? false,
+    toneMapped: false,
     uniforms: {
       uMap: { value: opts.map ?? null },
       uColor: { value: flat(opts.color) },
       uSunDir: { value: sharedSunDir },
       uSkyMid: { value: sharedSkyMid },
       uShadowTint: { value: 0.42 },
-      // Deep indigo, verbatim to screen: the darkest any toon surface renders.
       uShadowFloor: { value: sharedShadowFloor },
       uRimColor: { value: flat(opts.rimColor ?? PALETTE.sparkle) },
       uRimStrength: { value: (opts.rimStrength ?? 0.9) * 0.82 },
@@ -283,6 +328,11 @@ export function createToonMaterial(opts: ToonOptions): THREE.ShaderMaterial {
       uFogBand2: { value: 760.0 },
       uFogStrength: { value: 1.0 },
       uNightBlend: sharedNightBlend,
+      uWetness: { value: 0.0 },
+      uPlayerWetness: sharedWetness,
+      uTime: sharedTime,
+      uCauTex: sharedCauTex,
+      uHasCau: sharedHasCau,
     },
     vertexShader,
     fragmentShader,

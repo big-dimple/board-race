@@ -18,6 +18,7 @@
 import rockOgg from '../assets/audio/board-race-rock.ogg?url';
 import rockMp3 from '../assets/audio/board-race-rock.mp3?url';
 import { MAX_FLIGHT_CHARGES } from '../contracts';
+import { createHydroBank, type HydroAudioBank } from './hydroAudio';
 
 export type CountdownStartDisposition = 'played' | 'context_suspended' | 'muted' | 'unavailable';
 
@@ -86,6 +87,11 @@ export class GameAudio {
   private master: GainNode | null = null;
   private musicBus: GainNode | null = null;
   private musicFilter: BiquadFilterNode | null = null;
+  private submergeFilter: BiquadFilterNode | null = null;
+  private hydroBank: HydroAudioBank | null = null;
+  private submersionDepth = 0;
+  private lastHydroDiveAt = -Infinity;
+  private lastHydroBreachAt = -Infinity;
   private ambienceBus: GainNode | null = null;
   private vehicleBus: GainNode | null = null;
   private eventBus: GainNode | null = null;
@@ -401,6 +407,8 @@ export class GameAudio {
       outputGain: this.master?.gain.value ?? 0,
       musicBusGain: this.musicBus?.gain.value ?? 0,
       musicFilterHz: this.musicFilter?.frequency.value ?? 0,
+      submergeFilterHz: this.submergeFilter?.frequency.value ?? 20000,
+      submersionDepth: this.submersionDepth,
       ambienceBusGain: this.ambienceBus?.gain.value ?? 0,
       vehicleBusGain: this.vehicleBus?.gain.value ?? 0,
       eventBusGain: this.eventBus?.gain.value ?? 0,
@@ -1291,6 +1299,90 @@ export class GameAudio {
     };
   }
 
+  /**
+   * Smoothly filter music + vehicle buses underwater (20000 Hz -> 420 Hz) via
+   * downstream submergeFilter. Never touches musicFilter.frequency.value.
+   * Zero allocations on the hot path.
+   */
+  setSubmersion(depth01: number): void {
+    const d = clamp01(depth01);
+    this.submersionDepth = d;
+    const c = this.ctx;
+    const f = this.submergeFilter;
+    if (!c || !f) return;
+    const targetHz = 20000 * Math.pow(420 / 20000, d);
+    f.frequency.setTargetAtTime(targetHz, c.currentTime, 0.045);
+  }
+
+  /** Modal hydro splash boom + bubble cluster burst on camera/hull plunge. */
+  splashDive(strength = 1): void {
+    const c = this.ctx;
+    const bus = this.eventBus;
+    if (!c || !bus) return;
+    const s = clamp01(strength);
+    if (s <= 0.001) return;
+    const t0 = c.currentTime;
+    if (t0 - this.lastHydroDiveAt < 0.14) return;
+    if (this.activeOneShots + 2 > this.maxOneShots) return;
+    this.lastHydroDiveAt = t0;
+    this.traceEvent('hydro-dive', s);
+    this.duckMusic(0.76, 0.18);
+
+    const bank = (this.hydroBank ??= createHydroBank(c));
+
+    const boom = c.createBufferSource();
+    boom.buffer = bank.splashBoom;
+    boom.playbackRate.value = 0.94 + s * 0.12;
+    const bg = c.createGain();
+    bg.gain.setValueAtTime(0.46 * (0.35 + 0.65 * s), t0);
+    boom.connect(bg);
+    bg.connect(bus);
+    this.trackOneShot(boom, [bg], t0, t0 + bank.splashBoom.duration + 0.02);
+
+    const bubbles = c.createBufferSource();
+    bubbles.buffer = bank.bubbleBurst;
+    bubbles.playbackRate.value = 0.96 + s * 0.1;
+    const bubG = c.createGain();
+    bubG.gain.setValueAtTime(0.32 * (0.3 + 0.7 * s), t0 + 0.03);
+    bubbles.connect(bubG);
+    bubG.connect(bus);
+    this.trackOneShot(bubbles, [bubG], t0 + 0.03, t0 + 0.03 + bank.bubbleBurst.duration + 0.02);
+  }
+
+  /** Filtered surface-breach spray hiss + tail bubbles when breaking into air. */
+  resurfaceBreach(strength = 1): void {
+    const c = this.ctx;
+    const bus = this.eventBus;
+    if (!c || !bus) return;
+    const s = clamp01(strength);
+    if (s <= 0.001) return;
+    const t0 = c.currentTime;
+    if (t0 - this.lastHydroBreachAt < 0.14) return;
+    if (this.activeOneShots + 2 > this.maxOneShots) return;
+    this.lastHydroBreachAt = t0;
+    this.traceEvent('hydro-breach', s);
+
+    const bank = (this.hydroBank ??= createHydroBank(c));
+
+    const breach = c.createBufferSource();
+    breach.buffer = bank.surfaceBreach;
+    breach.playbackRate.value = 0.95 + s * 0.12;
+    const brG = c.createGain();
+    brG.gain.setValueAtTime(0.36 * (0.35 + 0.65 * s), t0);
+    breach.connect(brG);
+    brG.connect(bus);
+    this.trackOneShot(breach, [brG], t0, t0 + bank.surfaceBreach.duration + 0.02);
+
+    const bubbles = c.createBufferSource();
+    bubbles.buffer = bank.bubbleBurst;
+    bubbles.playbackRate.value = 1.08;
+    const bubG = c.createGain();
+    bubG.gain.setValueAtTime(0.16 * s, t0 + 0.01);
+    bubbles.connect(bubG);
+    bubG.connect(bus);
+    this.trackOneShot(bubbles, [bubG], t0 + 0.01, t0 + 0.01 + bank.bubbleBurst.duration + 0.02);
+  }
+
   /** Countdown tick stays restrained; GO fallback is deliberately one step louder. */
   countdownBeep(isGo: boolean): void {
     const c = this.ctx;
@@ -1624,13 +1716,20 @@ export class GameAudio {
     comp.connect(ctx.destination);
     this.master = master;
 
+    const submergeFilter = ctx.createBiquadFilter();
+    submergeFilter.type = 'lowpass';
+    submergeFilter.frequency.value = 20000 * Math.pow(420 / 20000, this.submersionDepth);
+    submergeFilter.Q.value = 0.7;
+    submergeFilter.connect(master);
+    this.submergeFilter = submergeFilter;
+
     const musicBus = ctx.createGain();
     musicBus.gain.value = 0;
     const musicFilter = ctx.createBiquadFilter();
     musicFilter.type = 'lowpass';
     musicFilter.frequency.value = 9000;
     musicBus.connect(musicFilter);
-    musicFilter.connect(master);
+    musicFilter.connect(submergeFilter);
     this.musicBus = musicBus;
     this.musicFilter = musicFilter;
 
@@ -1641,8 +1740,10 @@ export class GameAudio {
     vehicleBus.gain.value = 0;
     eventBus.gain.value = 0;
     ambienceBus.connect(master);
-    vehicleBus.connect(master);
+    vehicleBus.connect(submergeFilter);
     eventBus.connect(master);
+
+    this.hydroBank = createHydroBank(ctx);
     this.ambienceBus = ambienceBus;
     this.vehicleBus = vehicleBus;
     this.eventBus = eventBus;

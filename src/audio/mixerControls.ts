@@ -17,6 +17,7 @@ export class MixerControls {
   private readonly values = new Map<string, HTMLOutputElement>();
   private hapticsButton: HTMLButtonElement | null = null;
   private cameraImpactButton: HTMLButtonElement | null = null;
+  private povButton: HTMLButtonElement | null = null;
 
   constructor(parent: HTMLElement, private readonly audio: GameAudio) {
     const root = document.createElement('div');
@@ -120,6 +121,32 @@ export class MixerControls {
     this.root.querySelector('.audio-mixer-panel')?.appendChild(button);
     this.cameraImpactButton = button;
     this.syncCameraImpact(getLevel());
+  }
+
+  attachPovToggle(
+    getPov: () => 'chase' | 'cockpit',
+    setPov: (mode: 'chase' | 'cockpit') => void,
+  ): void {
+    if (this.povButton) return;
+    const button = document.createElement('button');
+    button.className = 'audio-mixer-pov';
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      const next = getPov() === 'chase' ? 'cockpit' : 'chase';
+      setPov(next);
+      this.syncPov(next);
+    });
+    this.root.querySelector('.audio-mixer-panel')?.appendChild(button);
+    this.povButton = button;
+    this.syncPov(getPov());
+  }
+
+  syncPov(mode: 'chase' | 'cockpit'): void {
+    if (!this.povButton) return;
+    const label = mode === 'cockpit' ? '第一人称' : '追尾视角';
+    this.povButton.textContent = `驾驶视角 · ${label} (V)`;
+    this.povButton.setAttribute('aria-pressed', String(mode === 'cockpit'));
+    this.povButton.setAttribute('aria-label', `驾驶视角，当前${label}`);
   }
 
   setVisible(visible: boolean): void {

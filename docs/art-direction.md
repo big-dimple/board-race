@@ -65,3 +65,8 @@
   物理同轮裁决：上一版纯几何 spared 让撞柱全部不判负、撞飞翻滚被阉割——所有
   柱体接触恢复翻滚+上抛+水花（spared 轻档），spared 收紧为内柱接触或反弹
   ≤24 m/s 的弱擦，猛撞回弹球倒摔+淘汰。大难不死回到低概率。
+- 2026-11-27 导演级海景与水下分水线重构（风格化电影写实，Arcane / 新海诚 × *The Last Boring Slide*）：
+  - **昼景定调（金辉海风·明朗海岸）**：`SKY_SHARED_GLSL`（`src/water/oceanField.ts`）与 `src/cel/sky.ts`、`src/water/ocean.ts` 共用 `evalMarineSkyCore()` 与 HDR 烘焙天空反射图 `tSky`，保留暖金地平线晴带、透视立体云层、高光日轮与约 +20% 明朗海岸读路亮度，确保绿线竞速带、白雾空航桥与浮标在高速下锐利可读；夜场维持深靛夜空、弯月与十字星并平滑混合 `nightBlend`。
+  - **多尺度海浪与水体物理**：`OceanField` 预烘焙 `tN`（6-oct fBm + 三层 Worley 泡沫蕾丝）、`tA`（28 波 46m Gerstner 高度/斜率/Jacobian）、`tB`（34 波 5.7m 毛细涟漪）与 `tCau`（折射聚焦焦散网格）；`ocean.ts` 双面渲染保留 `waves.ts` (`WAVES_GLSL`) 与非翻转 `prePass.depthTexture` 船首泡沫领口一致，叠加 Schlick 菲涅耳天光反射、波峰翠绿次表面散射、落水冲击波环及水下底面（`!gl_FrontFacing`）斯涅尔窗口全内反射。
+  - **高飞落水分水线入水 & 车手第一人称视角**：`UnderwaterWorld`、`MeniscusPass`（GLSL3 三层弯月面折射 + 半分辨率体积光柱 + `GLSL_WATER_GLASS` 顺风排水滴，零水下时 2×2 显存休眠）与 `ChaseCamera` 实现追尾入水半屏分水线（约 45%–58% 视口展现水下青碧焦散海底、摇曳海草、礁石与3D气泡，上方保留地平线与下个门柱）、浮起甩水湿屏及落水 3.5 秒船体 `uWetness` 湿润高光；同时提供 `KeyV` 与 SOUND 设置抽屉内的追尾 / 第一人称头盔视角（`cockpit`）即时切换。开场展示同步改为从水下第 0 幕破水而出直入领航旗舰。
+  - **Linear HDR 后处理、转场与水声**：全管线升级为 `HalfFloatType` Linear HDR + Sobel 线性墨线合成 + 6/4 级 Karis Bloom + 暖光晕 + 光学外周暗角色散 + `agx()`（日）/ `aces()`（夜）色调映射 + 三角时空抖动（`src/cel/postPipeline.ts`）；新增 `TransitionDirector`（`wash` / `daybreak` / `slam` / `portal-in`，非激活时全部 RT 2×2 休眠）与抗锯齿光学玻璃分屏分割条；新增 48 kHz 纯程序化 `HydroAudio` 水花/气泡/破水音效及下游 20 kHz → 420 Hz 浸水低通滤波（不修改原有音乐 `musicFilterHz` 与 `continuousAmbienceActive: false` 契约）。

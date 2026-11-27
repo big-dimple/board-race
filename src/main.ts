@@ -29,14 +29,18 @@ import { ImmersiveModeController } from './core/immersiveMode';
 import { localTimeSeed, TimeOfDayManager, type TimeOfDay } from './core/timeOfDay';
 import { NIGHT_PALETTE } from './core/nightPalette';
 import { Ocean } from './water/ocean';
+import { OceanField } from './water/oceanField';
+import { UnderwaterWorld } from './water/underwaterWorld';
+import { MeniscusPass } from './water/meniscusPass';
 import { LighthouseLandmark } from './water/lighthouse';
 import { WakeRibbon } from './water/wake';
 import { SpraySystem } from './water/spray';
 import { FeatherSystem } from './water/feather';
 import { waterHeight } from './water/waves';
 import { Sky } from './cel/sky';
-import { VISIBLE_SUN_DIR } from './cel/toonMaterial';
+import { VISIBLE_SUN_DIR, setPlayerWetness, setToonOceanField, setToonTime } from './cel/toonMaterial';
 import { createPostPipeline } from './cel/postPipeline';
+import { TransitionDirector } from './cel/transitions';
 import { SplitScreenRenderer } from './core/splitScreenRenderer';
 import { Boat } from './game/boat';
 import { JetTrailSystem } from './game/jetTrail';
@@ -157,7 +161,11 @@ stage.renderer.domElement.addEventListener('webglcontextrestored', () => {
   pushContextStall('ctxrestored');
 });
 
+const oceanField = new OceanField(stage.quality.mode);
+setToonOceanField(oceanField);
+
 const sky = new Sky();
+sky.attachOceanField(oceanField);
 stage.scene.add(sky.object);
 
 const ocean = new Ocean({
@@ -165,14 +173,32 @@ const ocean = new Ocean({
   cameraNear: stage.camera.near,
   cameraFar: stage.camera.far,
   quality: stage.quality.mode,
+  oceanField,
 });
 stage.scene.add(ocean.object);
+
+const underwaterWorld = new UnderwaterWorld(stage.quality.mode);
+underwaterWorld.setOceanField(oceanField);
+stage.scene.add(underwaterWorld.object);
+
+const meniscusPass = new MeniscusPass(stage.quality.mode);
+meniscusPass.setOceanField(oceanField);
+const duoLeftMeniscusPass = new MeniscusPass(stage.quality.mode);
+duoLeftMeniscusPass.setOceanField(oceanField);
+const duoRightMeniscusPass = new MeniscusPass(stage.quality.mode);
+duoRightMeniscusPass.setOceanField(oceanField);
+
+const transitionDirector = new TransitionDirector();
+transitionDirector.attachRenderer(stage.renderer);
+
 sky.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
 ocean.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
 const lighthouse = new LighthouseLandmark();
 stage.scene.add(lighthouse.object);
 
 const spray = new SpraySystem(stage.quality.mode);
+spray.setOceanField(oceanField);
+spray.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
 spray.object.name = 'spray-system';
 stage.scene.add(spray.object);
 
@@ -214,10 +240,22 @@ const wakes: WakeRibbon[] = [];
 for (const racer of roster) {
   const detailedInk = racer.id === 0 || stage.quality.detailedAiInk;
   const wake = new WakeRibbon();
+  wake.setOceanField(oceanField);
+  wake.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
   wake.object.name = `wake-${racer.id}`;
   stage.scene.add(wake.object);
   wakes.push(wake);
-  const boat = new Boat({ id: racer.id, color: racer.color, wake, spray, trail: jetTrail, detailedInk });
+  const boat = new Boat({
+    id: racer.id,
+    color: racer.color,
+    wake,
+    spray,
+    trail: jetTrail,
+    detailedInk,
+    onSplashVisual: (boatId, x, y, z, fx, fz, impact, fromFlight) => {
+      handleBoatSplashVisual(boatId, x, y, z, fx, fz, impact, fromFlight);
+    },
+  });
   boat.setDriver(racer.color, driverProfile(racer.profileId).handling);
   stage.scene.add(boat.object);
   boats.push(boat);
@@ -242,6 +280,9 @@ missileBlasts.warmup(stage.renderer);
 // Coin pickups happen in mid-course sectors minutes into a race; compiling
 // the burst sprites there reads as a random freeze, so warm the pool at boot.
 honorTargets.warmup(stage.renderer);
+oceanField.warmup(stage.renderer);
+oceanField.update(stage.renderer, 0, timeOfDayManager.blend, 0);
+underwaterWorld.warmup(stage.renderer, stage.camera);
 const singlePlayerMissiles = new SinglePlayerMissilesSystem(
   course,
   (msg, title, source) => hud.showTransientNotice(msg, title, 'center', undefined, source),
@@ -489,20 +530,43 @@ mixer.attachCameraImpact(
   () => cameraRig.getCollisionImpactLevel(),
   (level) => cameraRig.setCollisionImpactLevel(level),
 );
+mixer.attachPovToggle(
+  () => cameraRig.povMode,
+  (mode) => {
+    cameraRig.setPovMode(mode);
+    teamLeftCameraRig.setPovMode(mode);
+  },
+);
 const pipeline = createPostPipeline(
   stage.renderer, stage.scene, stage.camera, prePass, stage.quality,
-  { guideLayer: LAYER_GUIDE_LEFT, energyLayer: LAYER_GUIDE_LEFT + 2 },
+  {
+    guideLayer: LAYER_GUIDE_LEFT,
+    energyLayer: LAYER_GUIDE_LEFT + 2,
+    meniscusPass,
+    transitionDirector,
+  },
 );
+pipeline.warmup(stage.renderer);
 const teamLeftPrePass = new PrePass(4, 4);
 const teamRightPrePass = new PrePass(4, 4);
 const teamLeftPipeline = createPostPipeline(
   stage.renderer, stage.scene, teamLeftCamera, teamLeftPrePass, stage.quality,
-  { guideLayer: LAYER_GUIDE_LEFT, energyLayer: LAYER_GUIDE_LEFT + 2 },
+  {
+    guideLayer: LAYER_GUIDE_LEFT,
+    energyLayer: LAYER_GUIDE_LEFT + 2,
+    meniscusPass: duoLeftMeniscusPass,
+  },
 );
+teamLeftPipeline.warmup(stage.renderer);
 const teamRightPipeline = createPostPipeline(
   stage.renderer, stage.scene, teamRightCamera, teamRightPrePass, stage.quality,
-  { guideLayer: LAYER_GUIDE_RIGHT, energyLayer: LAYER_GUIDE_RIGHT + 2 },
+  {
+    guideLayer: LAYER_GUIDE_RIGHT,
+    energyLayer: LAYER_GUIDE_RIGHT + 2,
+    meniscusPass: duoRightMeniscusPass,
+  },
 );
+teamRightPipeline.warmup(stage.renderer);
 const splitScreen = new SplitScreenRenderer(stage.renderer);
 stage.onResize((w, h, pr) => {
   pipeline.setSize(w, h, pr);
@@ -770,6 +834,74 @@ function applySelectedDriver(id: string): void {
   // presentation state on every tap.
 }
 
+let prevCamSubmersion = 0;
+let currentOpeningIntensity = 0;
+
+function handleBoatSplashVisual(
+  boatId: number,
+  x: number,
+  y: number,
+  z: number,
+  fx: number,
+  fz: number,
+  impact: number,
+  fromFlight: boolean,
+): void {
+  const focus = primaryBoat();
+  if (boatId === focus.id || isDuoMode()) {
+    ocean.triggerLandingRing(x, z, Math.min(1.5, Math.max(0.45, impact / 10)));
+    underwaterWorld.triggerBubbleBurst(x, y, z, fx, fz, Math.min(1.4, Math.max(0.5, impact / 9)));
+  }
+  if (isDuoMode()) {
+    if (boatId === 0) teamLeftCameraRig.triggerSplashDive(impact, fromFlight);
+    if (boatId === 1) teamRightCameraRig.triggerSplashDive(impact, fromFlight);
+  }
+  if (boatId === focus.id) {
+    cameraRig.triggerSplashDive(impact, fromFlight);
+    if (fromFlight || impact >= 9) {
+      audio.splashDive(Math.min(1.2, impact / 11));
+    }
+  }
+}
+
+function syncEnvironmentTimeOfDay(tod = timeOfDayManager.current, blend = timeOfDayManager.blend): void {
+  sky.setTimeOfDay(tod, blend);
+  ocean.setTimeOfDay(tod, blend);
+  course.setTimeOfDay(tod, blend);
+  honorTargets.setTimeOfDay(tod, blend);
+  lighthouse.setTimeOfDay(tod, blend);
+  spray.setTimeOfDay(tod, blend);
+  for (const w of wakes) w.setTimeOfDay(tod, blend);
+  pipeline.setNightBlend(blend);
+  teamLeftPipeline.setNightBlend(blend);
+  teamRightPipeline.setNightBlend(blend);
+}
+
+function syncWaterAndAtmosphere(dt: number, t: number, focus: Boat, cameraPos: THREE.Vector3): void {
+  oceanField.update(stage.renderer, t, timeOfDayManager.blend, currentOpeningIntensity);
+  setToonTime(t);
+  setPlayerWetness(focus.visualWetness);
+
+  const sub = cameraRig.submersion;
+  if (!HARNESS && prevCamSubmersion > 0.08 && sub <= 0.08) {
+    audio.resurfaceBreach(Math.min(1, 0.5 + cameraRig.wetLens * 0.5));
+  }
+  prevCamSubmersion = sub;
+
+  underwaterWorld.update(dt, t, cameraPos, focus.state.position, sub, timeOfDayManager.blend);
+  ocean.setSubmersion(sub);
+  audio.setSubmersion(sub);
+  pipeline.setMeniscusState({
+    submersion: sub,
+    wetLens: cameraRig.wetLens,
+    wetElapsed: cameraRig.wetElapsed,
+    nightBlend: timeOfDayManager.blend,
+    time: t,
+    sunDir: VISIBLE_SUN_DIR,
+    meniscusThickness: 0.028,
+  });
+}
+
 function queueFreshStart(): void {
   if (race.phase !== 'ready' || freshStartPending) return;
   freshStartPending = true;
@@ -777,6 +909,7 @@ function queueFreshStart(): void {
   // keeps a rejected desktop fullscreen request recoverable while the
   // presentation is still holding input before the countdown.
   immersive.setPhase('active');
+  currentOpeningIntensity = 1;
   openingShowcase.start(OPENING_SHOWCASE_S);
   cameraRig.startShowcase(OPENING_SHOWCASE_S);
   ocean.setOpeningIntensity(1);
@@ -1213,6 +1346,7 @@ function startFreshCountdown(): void {
   hud.setVisible(true);
   for (const entry of activeTowers()) entry.setVisible(true);
   freshStartPending = false;
+  currentOpeningIntensity = 0;
   openingShowcase.stop();
   cameraRig.startCountdown(COUNTDOWN_S);
   ocean.setOpeningIntensity(0);
@@ -1264,11 +1398,9 @@ function startResumeCountdown(): void {
 /** Resume the same run after the accolade wall without resetting flight progress. */
 function startNextRaceRound(): void {
   if (!race.startFinalContinueCountdown()) return;
+  if (!HARNESS) transitionDirector.start('daybreak', pipeline.getGradedTarget());
   timeOfDayManager.nextRound(true);
-  sky.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  ocean.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  course.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  honorTargets.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
+  syncEnvironmentTimeOfDay();
   // The result wall is a round boundary. Persisted records stay cumulative,
   // while the next round gets a fresh local ledger and target inventory.
   honors.reset(boats.length);
@@ -1538,6 +1670,7 @@ function startHighlightVideoReplay(): void {
 
 function completeHighlightVideo(): void {
   if (!highlightReplayActive) return;
+  if (!HARNESS) transitionDirector.start('portal-in', pipeline.getGradedTarget());
   highlightDirector.stop();
   highlightVideo.hide();
   stage.setPresentationRatioOverride(null);
@@ -1597,6 +1730,7 @@ function updateHighlightVideoPresentation(dt: number): void {
     sample.speed,
   );
   highlightVideo.update(state, dt);
+  syncWaterAndAtmosphere(dt, presentationTime, boats[0], stage.camera.position);
   ocean.update(presentationTime, stage.camera.position);
   sky.update(presentationTime, stage.camera.position);
   course.update(dt, presentationTime);
@@ -1642,6 +1776,7 @@ function updateFrozenPresentation(dt: number, phase = race.phase, finalPresentat
     if (finaleElapsed >= FINALE_CAMERA_HERO_S && cameraRig.mode !== 'results') cameraRig.mode = 'results';
     updateRaceCamera(dt, presentationTime, focusBoat);
     applyHarnessCameraOverride();
+    syncWaterAndAtmosphere(dt, presentationTime, focusBoat, stage.camera.position);
     ocean.update(presentationTime, stage.camera.position);
     sky.update(presentationTime, stage.camera.position);
     course.update(dt, presentationTime);
@@ -1657,16 +1792,24 @@ function updateFrozenPresentation(dt: number, phase = race.phase, finalPresentat
 }
 
 function resetRace(): void {
+  const wasActiveRun = race.phase !== 'ready';
+  if (HARNESS && transitionDirector.active) {
+    transitionDirector.update(999);
+  }
+  if (!HARNESS && wasActiveRun) {
+    transitionDirector.start('wash', pipeline.getGradedTarget());
+  }
   harnessCameraOverride = null;
   freshStartPending = false;
+  currentOpeningIntensity = 0;
+  cameraRig.setSubmersionOverride(null);
+  teamLeftCameraRig.setSubmersionOverride(null);
+  teamRightCameraRig.setSubmersionOverride(null);
   openingShowcase.stop();
   ocean.setOpeningIntensity(0);
   sky.setOpeningIntensity(0);
   timeOfDayManager.reset();
-  sky.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  ocean.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  course.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  honorTargets.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
+  syncEnvironmentTimeOfDay();
   driverSelect.setLaunchPending(false);
   retryLessonActive = false;
   retryLessonToHonorReview = false;
@@ -2254,6 +2397,7 @@ function updateFrontDoor(dt: number, t: number): void {
   presentationTime += dt;
   cameraRig.update(dt, boats[0], presentationTime);
   applyHarnessCameraOverride();
+  syncWaterAndAtmosphere(dt, presentationTime, boats[0], stage.camera.position);
   ocean.update(presentationTime, stage.camera.position);
   sky.update(presentationTime, stage.camera.position);
   for (const boat of boats) boat.syncSurfacePresentation(presentationTime);
@@ -2698,6 +2842,7 @@ function step(dt: number, _t: number, present: boolean): void {
     if (!frozenDesktopReady) updateRaceCamera(dt, presentationTime, primaryBoat());
     applyHarnessCameraOverride();
     const readySceneTime = openingShowcase.active ? presentationTime : worldTime;
+    syncWaterAndAtmosphere(dt, readySceneTime, boats[0], stage.camera.position);
     ocean.update(readySceneTime, stage.camera.position);
     sky.update(readySceneTime, stage.camera.position);
     for (const boat of boats) boat.syncSurfacePresentation(readySceneTime);
@@ -2730,6 +2875,7 @@ function step(dt: number, _t: number, present: boolean): void {
       worldTime += dt;
       updateRaceCamera(dt, presentationTime, primaryBoat());
       applyHarnessCameraOverride();
+      syncWaterAndAtmosphere(dt, worldTime, primaryBoat(), stage.camera.position);
       ocean.update(worldTime, stage.camera.position);
       sky.update(worldTime, stage.camera.position);
       for (const boat of boats) boat.syncSurfacePresentation(worldTime);
@@ -3272,6 +3418,7 @@ function step(dt: number, _t: number, present: boolean): void {
 
     updateRaceCamera(frameDt, worldTime, focusBoat);
     applyHarnessCameraOverride();
+    syncWaterAndAtmosphere(frameDt, worldTime, focusBoat, stage.camera.position);
     ocean.update(worldTime, stage.camera.position);
     sky.update(worldTime, stage.camera.position);
     course.update(frameDt, worldTime);
@@ -3379,14 +3526,7 @@ function render(): void {
   const progsBefore = stage.renderer.info.programs?.length ?? 0;
   const texsBefore = stage.renderer.info.memory.textures;
   stage.renderer.info.reset(); // autoReset is off: gather whole-frame stats
-  sky.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  ocean.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  course.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  honorTargets.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  lighthouse.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-  pipeline.setNightBlend(timeOfDayManager.blend);
-  teamLeftPipeline.setNightBlend(timeOfDayManager.blend);
-  teamRightPipeline.setNightBlend(timeOfDayManager.blend);
+  syncEnvironmentTimeOfDay();
   lighthouse.update(1 / 60, presentationTime || worldTime, stage.camera);
   const splitFrame = appMode === 'team-play' || isDuoSplitPhase();
   if (splitFrame) {
@@ -3558,9 +3698,24 @@ function renderTeamSplit(): void {
   setDuoGuidanceCameraLayers(teamLeftCamera, leftGuideOwner);
   setDuoGuidanceCameraLayers(teamRightCamera, rightGuideOwner);
 
+  const leftRig = leftGuideOwner === 0 ? teamLeftCameraRig : teamRightCameraRig;
+  const rightRig = rightGuideOwner === 1 ? teamRightCameraRig : teamLeftCameraRig;
+
   ocean.uniforms.uDepthTex.value = teamLeftPrePass.depthTexture;
   course.activateGuidanceView(leftGuideOwner, worldTime);
   ocean.setResolution(halfWidth, drawing.y, teamLeftCamera.fov);
+  ocean.setSubmersion(leftRig.submersion);
+  setPlayerWetness(boats[leftGuideOwner].visualWetness);
+  underwaterWorld.update(0, worldTime, teamLeftCamera.position, boats[leftGuideOwner].state.position, leftRig.submersion, timeOfDayManager.blend);
+  teamLeftPipeline.setMeniscusState({
+    submersion: leftRig.submersion,
+    wetLens: leftRig.wetLens,
+    wetElapsed: leftRig.wetElapsed,
+    nightBlend: timeOfDayManager.blend,
+    time: worldTime,
+    sunDir: VISIBLE_SUN_DIR,
+    meniscusThickness: 0.028,
+  });
   ocean.update(worldTime, teamLeftCamera.position);
   sky.update(worldTime, teamLeftCamera.position);
   const left = teamLeftPipeline.renderToTexture();
@@ -3568,6 +3723,18 @@ function renderTeamSplit(): void {
   ocean.uniforms.uDepthTex.value = teamRightPrePass.depthTexture;
   course.activateGuidanceView(rightGuideOwner, worldTime);
   ocean.setResolution(halfWidth, drawing.y, teamRightCamera.fov);
+  ocean.setSubmersion(rightRig.submersion);
+  setPlayerWetness(boats[rightGuideOwner].visualWetness);
+  underwaterWorld.update(0, worldTime, teamRightCamera.position, boats[rightGuideOwner].state.position, rightRig.submersion, timeOfDayManager.blend);
+  teamRightPipeline.setMeniscusState({
+    submersion: rightRig.submersion,
+    wetLens: rightRig.wetLens,
+    wetElapsed: rightRig.wetElapsed,
+    nightBlend: timeOfDayManager.blend,
+    time: worldTime,
+    sunDir: VISIBLE_SUN_DIR,
+    meniscusThickness: 0.028,
+  });
   ocean.update(worldTime, teamRightCamera.position);
   sky.update(worldTime, teamRightCamera.position);
   const right = teamRightPipeline.renderToTexture();
@@ -3699,6 +3866,18 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     resumeInterruption();
     return;
+  }
+  // First-person helmet / chase camera toggle (V)
+  if (event.code === 'KeyV' && !event.repeat && !interruptionActive) {
+    const target = event.target as HTMLElement | null;
+    if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) {
+      const next = cameraRig.togglePov();
+      teamLeftCameraRig.setPovMode(next);
+      mixer.syncPov(next);
+    }
+  }
+  if (transitionDirector.active && !event.repeat) {
+    transitionDirector.accelerate();
   }
   // Keep the request inside the trusted READY keydown. The fixed-step loop
   // still consumes the edge and starts the countdown on its normal schedule.
@@ -5467,6 +5646,13 @@ const CLEAN_EVIDENCE_SCENARIOS = new Set([
   'rider-inspection-back',
   'rider-inspection-chase',
   'kickstart-guide',
+  'ocean-hero',
+  'splash-dive-mid',
+  'splash-resurface-wet',
+  'night-ocean-dive',
+  'cockpit-pov',
+  'transition-wash',
+  'transition-daybreak',
 ]);
 
 function setHarnessEvidenceUiHidden(hidden: boolean): void {
@@ -5607,15 +5793,11 @@ function scenario(name: string): void {
   setHarnessInput(null);
   setHarnessEvidenceUiHidden(false);
   resetRace();
-  if (name.startsWith('night-')) {
-    timeOfDayManager.setOverride('night', true);
-    sky.setTimeOfDay('night', 1);
-    ocean.setTimeOfDay('night', 1);
-    course.setTimeOfDay('night', 1);
-    honorTargets.setTimeOfDay('night', 1);
-  }
+  timeOfDayManager.setOverride(name.startsWith('night-') ? 'night' : null, true);
+  syncEnvironmentTimeOfDay();
   const riderInspection = name === 'rider-inspection' || name.startsWith('rider-inspection-');
-  const openingInspection = name === 'opening-showcase';
+  const openingInspection = name === 'opening-showcase' || name === 'opening-breach';
+  cameraRig.setPovMode('chase');
   if (name !== 'ready' && name !== 'night-ready' && !riderInspection && !openingInspection) startFreshCountdown();
 
   switch (name) {
@@ -5979,12 +6161,22 @@ function scenario(name: string): void {
       break;
     }
     case "opening-showcase":
+      currentOpeningIntensity = 1;
       openingShowcase.start(OPENING_SHOWCASE_S);
       cameraRig.startShowcase(OPENING_SHOWCASE_S);
       ocean.setOpeningIntensity(1);
       sky.setOpeningIntensity(1);
       driverSelect.setLaunchPending(true);
       loop.advance(1.25);
+      break;
+    case "opening-breach":
+      currentOpeningIntensity = 1;
+      openingShowcase.start(OPENING_SHOWCASE_S);
+      cameraRig.startShowcase(OPENING_SHOWCASE_S);
+      ocean.setOpeningIntensity(1);
+      sky.setOpeningIntensity(1);
+      driverSelect.setLaunchPending(true);
+      loop.advance(1.18);
       break;
     case "ready":
       loop.advance(1.5);
@@ -6440,8 +6632,82 @@ function scenario(name: string): void {
       setHarnessEvidenceUiHidden(false);
       hudLayer.style.display = '';
       break;
+    case "ocean-hero":
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.72 });
+      loop.advance(4.2);
+      break;
+    case "splash-dive-mid": {
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.95 });
+      loop.advance(4.0);
+      const b = boats[0].state;
+      const fwdX = Math.sin(b.heading);
+      const fwdZ = Math.cos(b.heading);
+      ocean.triggerLandingRing(b.position.x, b.position.z, 1.35);
+      underwaterWorld.triggerBubbleBurst(b.position.x, b.position.y, b.position.z, fwdX, fwdZ, 1.3);
+      cameraRig.triggerSplashDive(16, true);
+      cameraRig.setSubmersionOverride(0.52, 0.25);
+      loop.advance(0.18);
+      break;
+    }
+    case "splash-resurface-wet": {
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.9 });
+      loop.advance(3.8);
+      const b = boats[0].state;
+      ocean.triggerLandingRing(b.position.x, b.position.z, 1.25);
+      cameraRig.triggerSplashDive(16, true);
+      loop.advance(1.12);
+      cameraRig.setSubmersionOverride(0, 0.88);
+      loop.advance(0.05);
+      break;
+    }
+    case "night-ocean-dive": {
+      timeOfDayManager.setOverride('night', true);
+      syncEnvironmentTimeOfDay('night', 1.0);
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.9 });
+      loop.advance(4.0);
+      const b = boats[0].state;
+      const fwdX = Math.sin(b.heading);
+      const fwdZ = Math.cos(b.heading);
+      ocean.triggerLandingRing(b.position.x, b.position.z, 1.35);
+      underwaterWorld.triggerBubbleBurst(b.position.x, b.position.y, b.position.z, fwdX, fwdZ, 1.3);
+      cameraRig.triggerSplashDive(16, true);
+      cameraRig.setSubmersionOverride(0.50, 0.2);
+      loop.advance(0.18);
+      break;
+    }
+    case "cockpit-pov":
+      advanceUntil(() => race.phase === "racing", 8);
+      cameraRig.setPovMode('cockpit');
+      setHarnessInput({ throttle: 0.92, steer: 0.14 });
+      loop.advance(4.0);
+      break;
+    case "transition-wash":
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.9 });
+      loop.advance(1.6);
+      render();
+      transitionDirector.start('wash', pipeline.getGradedTarget());
+      setHarnessInput({ throttle: 1, steer: 0.55 });
+      loop.advance(0.36);
+      break;
+    case "transition-daybreak":
+      timeOfDayManager.setOverride('night', true);
+      syncEnvironmentTimeOfDay('night', 1.0);
+      advanceUntil(() => race.phase === "racing", 8);
+      setHarnessInput({ throttle: 0.88 });
+      loop.advance(1.6);
+      render();
+      transitionDirector.start('daybreak', pipeline.getGradedTarget());
+      timeOfDayManager.setOverride('day', true);
+      syncEnvironmentTimeOfDay('day', 0.0);
+      loop.advance(1.02);
+      break;
     default:
-      throw new Error(`unknown scenario: `);
+      throw new Error(`unknown scenario: ${name}`);
   }
   if (name === 'race-straight' || name === 'race-steer-left' ||
       name === 'race-flight' || name === 'race-landing-recovery') {
@@ -7121,11 +7387,7 @@ if (HARNESS) {
     }),
     setTimeOfDay: (tod: TimeOfDay) => {
       timeOfDayManager.setOverride(tod, true);
-      sky.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-      ocean.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-      course.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-      honorTargets.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
-      lighthouse.setTimeOfDay(timeOfDayManager.current, timeOfDayManager.blend);
+      syncEnvironmentTimeOfDay();
     },
     todSeedProbe: () => ({
       // The harness forces a day seed, so the opening round must read day

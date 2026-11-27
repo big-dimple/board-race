@@ -36,6 +36,17 @@ import { createToonMaterial } from '../cel/toonMaterial';
 import { addOutline } from '../cel/outline';
 import type { DriverHandling } from './racers';
 
+export type BoatSplashVisualCallback = (
+  boatId: number,
+  x: number,
+  y: number,
+  z: number,
+  fx: number,
+  fz: number,
+  impact: number,
+  fromFlight: boolean,
+) => void;
+
 export interface BoatOptions {
   id: number;
   color: number;
@@ -43,6 +54,7 @@ export interface BoatOptions {
   spray: ISpray;
   trail: IJetTrail;
   detailedInk?: boolean;
+  onSplashVisual?: BoatSplashVisualCallback;
 }
 
 // ---------------------------------------------------------------- tuning ----
@@ -1140,6 +1152,7 @@ export class Boat implements IBoat {
   readonly object: THREE.Group; // main adds it to the scene; object.position IS state.position
   readonly state: BoatState;
   readonly riderMount: THREE.Object3D;
+  onSplashVisual?: BoatSplashVisualCallback;
 
   private readonly wake: IWake;
   private readonly spray: ISpray;
@@ -1242,9 +1255,13 @@ export class Boat implements IBoat {
   private flightFlowDeflection = 0;
   private tumbleSpinTimer = 0;
   private tumbleSpinTotal = 0;
+  private splashDip = 0;
+  private splashDipVel = 0;
+  private wetness = 0;
 
   constructor(opts: BoatOptions) {
     this.id = opts.id;
+    this.onSplashVisual = opts.onSplashVisual;
     this.playerOwned = opts.id === 0;
     this.wake = opts.wake;
     this.wake.setVisualScale(this.playerOwned ? 1 : TUNING.opponentWakeScale);
@@ -1350,9 +1367,17 @@ export class Boat implements IBoat {
     this.lastT = t;
     const st = this.state;
     const pos = this.object.position;
-    // Physics owns the root position once the race starts; any frozen opening
-    // offset belongs only to the presentation group and is cleared here.
-    this.presentation.position.y = 0;
+    // Physics owns the root position once the race starts; visual splash dip
+    // lives strictly on presentation.position.y without touching physics state.
+    const dipOmega = 10.5;
+    const dipZeta = 0.65;
+    this.splashDipVel += (dipOmega * dipOmega * (0 - this.splashDip) - 2 * dipZeta * dipOmega * this.splashDipVel) * dt;
+    this.splashDip = clamp(this.splashDip + this.splashDipVel * dt, -0.42, 0.1);
+    this.presentation.position.y = this.splashDip;
+    this.wetness = Math.max(0, this.wetness - dt / 3.5);
+    if (this.hullMaterial.uniforms.uWetness) {
+      this.hullMaterial.uniforms.uWetness.value = this.wetness;
+    }
 
     const thr = clamp(input.throttle, -1, 1);
     const steer = clamp(input.steer, -1, 1);
@@ -1683,7 +1708,7 @@ export class Boat implements IBoat {
         this.lastLandingLateralG = this.lateralG;
         this.lastLandingBias = lateralBias;
       }
-      this.emitLandingImpact(surfaceY, hSt, fwdX, fwdZ, portX, portZ, landingImpact, speedAbs, lateralBias);
+      this.emitLandingImpact(surfaceY, hSt, fwdX, fwdZ, portX, portZ, landingImpact, speedAbs, lateralBias, flightWasActive);
       this.landingVisualCooldown = TUNING.landingVisualCooldown;
     }
 
@@ -2811,6 +2836,14 @@ export class Boat implements IBoat {
     return impact;
   }
 
+  get visualWetness(): number {
+    return this.wetness;
+  }
+
+  get visualSplashDip(): number {
+    return this.splashDip;
+  }
+
   private emitLandingImpact(
     surfaceY: number,
     sternY: number,
@@ -2821,8 +2854,19 @@ export class Boat implements IBoat {
     impact: number,
     speedAbs: number,
     lateralBias = 0,
+    fromFlight = false,
   ): void {
     const pos = this.object.position;
+    const dipKick = (fromFlight || impact >= 10)
+      ? -Math.min(7.2, 5.4 + impact * 0.12)
+      : -clamp(impact * 0.36, 1.2, 4.2);
+    this.splashDipVel += dipKick;
+    this.wetness = 1.0;
+    if (this.hullMaterial.uniforms.uWetness) {
+      this.hullMaterial.uniforms.uWetness.value = 1.0;
+    }
+    this.onSplashVisual?.(this.id, pos.x, surfaceY, pos.z, fwdX, fwdZ, impact, fromFlight);
+
     // Lift the shared splash volume above the sampled plane so the ocean depth
     // pass cannot swallow the first impact frame on a moving crest.
     _v2.set(pos.x - fwdX * 0.28, surfaceY + 0.14, pos.z - fwdZ * 0.28);
@@ -2855,6 +2899,13 @@ export class Boat implements IBoat {
     this.rollVel = 0;
     this.tumbleSpinTimer = 0;
     this.tumbleSpinTotal = 0;
+    this.splashDip = 0;
+    this.splashDipVel = 0;
+    this.wetness = 0;
+    this.presentation.position.y = 0;
+    if (this.hullMaterial.uniforms.uWetness) {
+      this.hullMaterial.uniforms.uWetness.value = 0;
+    }
     this.flapPitchL = 0;
     this.flapPitchVelL = 0;
     this.flapPitchR = 0;

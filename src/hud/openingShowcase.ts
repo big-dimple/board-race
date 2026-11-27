@@ -26,6 +26,12 @@ const smooth = (value: number): number => {
  * A short, input-locked presentation layer for the start grid. It uses the
  * already-loaded portrait URLs as DOM billboards, so the art can be rich
  * without adding persistent WebGL draws to the race.
+ *
+ * Beat timing stays synchronized with the underwater breach opening:
+ *   - Act 0 (0.00s - 0.85s): submerged underwater approach, cards stay clear
+ *   - Act 1 (~0.85s - 1.60s): camera breaches into sunlight; flagship card blooms in
+ *   - Act 2 (~3.10s - 5.90s): fleet echo cards stagger in
+ *   - Lock  (6.00s+): clean lock-in outro into countdown
  */
 export class OpeningShowcase {
   readonly root: HTMLDivElement;
@@ -157,7 +163,7 @@ export class OpeningShowcase {
     this.activeValue = true;
     this.smoothInit.fill(0);
     this.root.classList.add('on');
-    this.root.dataset.beat = 'hero';
+    this.root.dataset.beat = 'breach';
     for (const echo of this.echoes) {
       echo.root.classList.remove('visible');
       echo.root.style.setProperty('--echo-progress', '0');
@@ -179,7 +185,8 @@ export class OpeningShowcase {
     if (!this.activeValue) return;
     this.elapsed = Math.min(this.duration, this.elapsed + Math.max(0, dt));
     const progress = this.duration > 0 ? this.elapsed / this.duration : 1;
-    this.root.dataset.beat = progress < 0.40 ? 'hero' : progress < 0.75 ? 'fleet' : 'lock';
+    this.root.dataset.beat =
+      progress < 0.11 ? 'breach' : progress < 0.40 ? 'hero' : progress < 0.75 ? 'fleet' : 'lock';
     this.camera.updateMatrixWorld();
     const rect = this.viewport.getBoundingClientRect();
     const width = Math.max(1, rect.width || window.innerWidth);
@@ -191,11 +198,14 @@ export class OpeningShowcase {
       const racer = this.roster[i];
       if (!boat || !racer) continue;
       const isPlayer = Boolean(racer.isPlayer);
+      // Player flagship emerges cleanly as camera breaches into sunlight (~0.85s..1.45s,
+      // already visibly locked by 1.25s for rider diagnostic inspection).
+      // Fleet echoes enter staggered during Act 2 (~3.1s+).
       const reveal = isPlayer
-        ? smooth(this.elapsed / 0.45)
+        ? smooth((this.elapsed - 0.85) / 0.45)
         : progress < 0.38
           ? 0
-          : smooth((this.elapsed - 3.0 - (i - 1) * 0.12) / 0.55);
+          : smooth((this.elapsed - 3.1 - (i - 1) * 0.14) / 0.55);
       const outro = smooth((progress - 0.78) / 0.20);
       boat.riderMount.getWorldPosition(echo.anchor);
       echo.anchor.y += isPlayer ? 1.8 : 2.2 + (i % 2 === 1 ? 0.35 : 0);

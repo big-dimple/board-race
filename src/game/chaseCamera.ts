@@ -80,6 +80,7 @@ const CAMERA_IMPACT_STORAGE_KEY = 'board-race.camera-impact.v1';
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
 export type CameraImpactLevel = 'standard' | 'weak' | 'off';
+export type CameraPovMode = 'chase' | 'cockpit';
 
 export interface CameraRigTuning {
   chaseBack?: number;
@@ -138,6 +139,24 @@ export class CameraRig {
   private heaveAnchor = 0; // slow-filtered boat Y — wave heave reference
   private collisionImpactLevel: CameraImpactLevel = loadCameraImpactLevel();
 
+  // underwater dive / meniscus / wet-visor / POV state
+  private _povMode: CameraPovMode = 'chase';
+  private _submersion = 0;
+  private _wetLens = 0;
+  private _wetElapsed = 0;
+  private wetDuration = 0;
+  private diveElapsed = 0;
+  private diveDuration = 0;
+  private diveHang = 0;
+  private divePeakSubmersion = 0;
+  private diveEyeClearance = 0.14;
+  private diveWetDuration = 0;
+  private diveWetHandedOff = false;
+  private submersionOverride: number | null = null;
+  private wetLensOverride: number | null = null;
+  private showcaseSnappedAct0 = false;
+  private showcaseBreachWetFired = false;
+
   // mode-blend snapshot
   private blendT = 1;
   private readonly blendPos = new THREE.Vector3();
@@ -169,10 +188,88 @@ export class CameraRig {
     this.activeMode = 'showcase';
     this.showcaseElapsed = 0;
     this.showcaseDuration = Math.max(0.1, duration);
-    this.blendT = 0;
+    this.showcaseSnappedAct0 = false;
+    this.showcaseBreachWetFired = false;
+    this.blendT = 1;
     this.blendPos.copy(this.pos);
     this.blendLook.copy(this.look);
     this.blendFov = this.fov;
+  }
+
+  get submersion(): number {
+    return this._submersion;
+  }
+
+  get wetLens(): number {
+    return this._wetLens;
+  }
+
+  get wetElapsed(): number {
+    return this._wetElapsed;
+  }
+
+  get povMode(): CameraPovMode {
+    return this._povMode;
+  }
+
+  setPovMode(mode: CameraPovMode): void {
+    if (this._povMode === mode) return;
+    this._povMode = mode;
+    if (this.initialized && this.activeMode === 'chase') {
+      this.blendT = 0;
+      this.blendPos.copy(this.pos);
+      this.blendLook.copy(this.look);
+      this.blendFov = this.fov;
+    }
+  }
+
+  togglePov(): CameraPovMode {
+    const next: CameraPovMode = this._povMode === 'chase' ? 'cockpit' : 'chase';
+    this.setPovMode(next);
+    return next;
+  }
+
+  triggerSplashDive(impact: number, fromFlight: boolean): void {
+    if (this.reducedMotion) {
+      if (fromFlight || impact >= 6.5) {
+        this.wetDuration = 0.9;
+        this._wetElapsed = 0;
+        this._wetLens = 0.65;
+      }
+      return;
+    }
+    if (fromFlight || impact >= 10) {
+      this.diveDuration = 1.15;
+      this.diveHang = 0.36;
+      this.diveElapsed = 0;
+      this.divePeakSubmersion = 0.92;
+      this.diveEyeClearance = 0.14;
+      this.diveWetDuration = 1.4;
+      this.diveWetHandedOff = false;
+    } else if (impact >= 6.5) {
+      this.diveDuration = 0.65;
+      this.diveHang = 0.16;
+      this.diveElapsed = 0;
+      this.divePeakSubmersion = 0.52;
+      this.diveEyeClearance = 0.34;
+      this.diveWetDuration = 0.9;
+      this.diveWetHandedOff = false;
+    }
+  }
+
+  setSubmersionOverride(depth01: number | null, wetLens?: number | null): void {
+    this.submersionOverride = depth01 === null ? null : clamp(depth01, 0, 1);
+    if (wetLens !== undefined) {
+      this.wetLensOverride = wetLens === null ? null : clamp(wetLens, 0, 1);
+    } else if (depth01 === null) {
+      this.wetLensOverride = null;
+    }
+    if (this.submersionOverride !== null) {
+      this._submersion = this.submersionOverride;
+    }
+    if (this.wetLensOverride !== null) {
+      this._wetLens = this.wetLensOverride;
+    }
   }
 
   startCountdown(duration = 4.2): void {
@@ -378,6 +475,40 @@ export class CameraRig {
     this.collisionSide *= Math.exp(-10 * dt);
     this.collisionRoll *= Math.exp(-12 * dt);
 
+    // ---- splash dive & wet-visor decay ----
+    let diveEnv = 0;
+    if (this.diveDuration > 0) {
+      this.diveElapsed += dt;
+      const tDown = clamp(this.diveDuration * 0.22, 0.12, 0.24);
+      const tHangEnd = tDown + this.diveHang;
+      if (this.diveElapsed < tDown) {
+        diveEnv = smoothstep01(this.diveElapsed / tDown);
+      } else if (this.diveElapsed < tHangEnd) {
+        diveEnv = 1;
+      } else if (this.diveElapsed < this.diveDuration) {
+        const upT = (this.diveElapsed - tHangEnd) / Math.max(0.05, this.diveDuration - tHangEnd);
+        diveEnv = 1 - smoothstep01(upT);
+        if (!this.diveWetHandedOff) {
+          this.diveWetHandedOff = true;
+          this.wetDuration = this.diveWetDuration;
+          this._wetElapsed = 0;
+          this._wetLens = 1;
+        }
+      } else {
+        this.diveDuration = 0;
+        diveEnv = 0;
+      }
+    }
+    if (this.wetDuration > 0) {
+      this._wetElapsed += dt;
+      if (this._wetElapsed >= this.wetDuration) {
+        this.wetDuration = 0;
+        this._wetLens = 0;
+      } else {
+        this._wetLens = clamp(1 - this._wetElapsed / this.wetDuration, 0, 1);
+      }
+    }
+
     // ---- mode switch: snapshot current state, restart the 0.8s blend ---------
     if (this.mode !== this.activeMode) {
       this.activeMode = this.mode;
@@ -454,6 +585,24 @@ export class CameraRig {
         az,
       );
 
+      // Optional First-Person Driver Helmet POV
+      if (this._povMode === 'cockpit') {
+        boat.riderMount.getWorldPosition(this.helm);
+        target.set(
+          this.helm.x + fx * 0.92 + fz * this.collisionSide * 0.4,
+          this.helm.y + 1.24 - this.impactDip * 0.28,
+          this.helm.z + fz * 0.92 - fx * this.collisionSide * 0.4,
+        );
+        const bowLookX = bx + fx * 26;
+        const bowLookZ = bz + fz * 26;
+        const bowWaveY = waterHeight(bowLookX, bowLookZ, t);
+        look.set(
+          bowLookX,
+          by + 0.82 + (bowWaveY - by) * 0.28 + Math.max(0, st.flightClearance) * this.flightBlend * 0.22,
+          bowLookZ,
+        );
+      }
+
       // FOV: speed stretch + boost kick (fast in, slow out)
       const speedN = clamp(st.speed / V_MAX, 0, 1);
       const boostVisual = st.boosting && !flightActive;
@@ -462,8 +611,9 @@ export class CameraRig {
       const surfaceFov = BASE_FOV + (MAX_FOV - BASE_FOV) * speedN + this.boostFov;
       const flightIndex = clamp(st.flightRouteIndex >= 0 ? st.flightRouteIndex : st.flightsCleared, 0, FLIGHT_FOV.length - 1);
       const sustainedFlightFov = FLIGHT_FOV[flightIndex];
+      const cockpitFovBias = this._povMode === 'cockpit' ? 6 : 0;
       fovTarget = clamp(
-        surfaceFov + (sustainedFlightFov - surfaceFov) * this.flightBlend + this.impactFov + this.fovBias,
+        surfaceFov + (sustainedFlightFov - surfaceFov) * this.flightBlend + this.impactFov + this.fovBias + cockpitFovBias,
         BASE_FOV - 8,
         FOV_HARD_MAX,
       );
@@ -480,7 +630,11 @@ export class CameraRig {
       rollTarget += this.collisionRoll;
     } else if (this.activeMode === 'showcase') {
       this.showcaseElapsed = Math.min(this.showcaseDuration, this.showcaseElapsed + dt);
-      const p = this.showcaseDuration > 0 ? this.showcaseElapsed / this.showcaseDuration : 1;
+      const tS = this.showcaseElapsed;
+      const p = this.showcaseDuration > 0 ? tS / this.showcaseDuration : 1;
+
+      const ACT0_END = 1.6;
+      const act1EndTime = Math.max(ACT0_END + 0.2, this.showcaseDuration * 0.40);
 
       let psi: number;
       let radius: number;
@@ -489,10 +643,35 @@ export class CameraRig {
       let lookRight: number;
       let lookUp: number;
       let currentFov: number;
+      let explicitWorldY: number | null = null;
 
-      if (p < 0.40) {
-        // Act 1: Bullet-Time Hero Orbit & Intimate Close-Up on Player Flagship (0.0s - 3.2s)
-        const u = p / 0.40;
+      if (tS < ACT0_END) {
+        // Act 0 (0.0s - 1.6s): submerged below waves (waveY - 1.35m) looking up at hull,
+        // then cleanly breaching through the meniscus (1.0s - 1.6s) into Act 1 Hero Orbit.
+        const riseU = smoothstep01(clamp(tS / 1.0, 0, 1));
+        const breachU = smoothstep01(clamp((tS - 1.0) / 0.6, 0, 1));
+        const waveSub = waterHeight(bx + fx * 3.0, bz + fz * 3.0, t);
+        const subWorldY = (waveSub - 1.35) + ((waveSub - 0.16) - (waveSub - 1.35)) * riseU;
+        const heroStartY = by + 1.9;
+        explicitWorldY = subWorldY + (heroStartY - subWorldY) * breachU;
+
+        psi = 0.46 + (0.65 - 0.46) * breachU;
+        radius = 5.4 + (6.4 - 5.4) * breachU;
+        height = 1.9;
+        lookForward = 0.8 + (1.2 - 0.8) * breachU;
+        lookRight = 0.15 + (0.3 - 0.15) * breachU;
+        lookUp = 0.25 + (0.8 - 0.25) * breachU;
+        currentFov = 48 + (44 - 48) * breachU;
+
+        if (!this.showcaseBreachWetFired && tS >= 1.05 && !this.reducedMotion) {
+          this.showcaseBreachWetFired = true;
+          this.wetDuration = 0.95;
+          this._wetElapsed = 0;
+          this._wetLens = 0.72;
+        }
+      } else if (p < 0.40) {
+        // Act 1: Bullet-Time Hero Orbit & Intimate Close-Up on Player Flagship (1.6s - 3.2s)
+        const u = clamp((tS - ACT0_END) / (act1EndTime - ACT0_END), 0, 1);
         const e = u * u * (3 - 2 * u); // smoothstep
         const psiStart = 0.65; // +37 deg (front-right close dynamic 3/4 angle)
         const psiEnd = 1.45; // +83 deg (right profile showcase sweep)
@@ -538,13 +717,16 @@ export class CameraRig {
 
       target.set(
         bx + fx * forwardOffset + rx * rightOffset,
-        by + height,
+        explicitWorldY !== null ? explicitWorldY : by + height,
         bz + fz * forwardOffset + rz * rightOffset,
       );
 
+      const lookWaveY = tS < ACT0_END
+        ? by
+        : waterHeight(bx + fx * lookForward, bz + fz * lookForward, t);
       look.set(
         bx + fx * lookForward + rx * lookRight,
-        by + lookUp + waterHeight(bx + fx * lookForward, bz + fz * lookForward, t),
+        lookWaveY + lookUp,
         bz + fz * lookForward + rz * lookRight,
       );
 
@@ -599,6 +781,14 @@ export class CameraRig {
       rollTarget = isOrbit ? 0 : isDefeat ? -0.22 : RESULTS_DUTCH;
       fovTarget = isDefeat ? BASE_FOV - 8 : BASE_FOV - 3;
     }
+    // Subtle dual-frequency breathing on orbit/showcase/results modes
+    if (!this.reducedMotion && this.activeMode !== 'chase' && this.activeMode !== 'countdown') {
+      target.x += Math.sin(t * 0.11) * 0.22;
+      target.y += Math.sin(t * 0.083 + 1.0) * 0.14;
+    }
+    if (this.activeMode !== 'showcase') {
+      this.showcaseSnappedAct0 = false;
+    }
     if (portrait > 0) {
       // Apply the same bounded framing to chase, countdown and cinematic modes,
       // so rotation never cuts off the boat during a transition.
@@ -652,9 +842,23 @@ export class CameraRig {
       this.blendFov = this.camera.fov;
     }
 
+    if (this.activeMode === 'showcase' && !this.showcaseSnappedAct0) {
+      this.showcaseSnappedAct0 = true;
+      this.initialized = true;
+      this.pos.copy(target);
+      this.look.copy(look);
+      this.fov = fovTarget;
+      this.vel.set(0, 0, 0);
+      this.blendT = 1;
+    }
+
     // ---- integrate ------------------------------------------------------------
     const p = this.pos;
-    if (this.activeMode === 'chase') {
+    if (this.activeMode === 'chase' && this._povMode === 'cockpit') {
+      p.copy(target);
+      this.vel.set(0, 0, 0);
+      this.look.copy(look);
+    } else if (this.activeMode === 'chase') {
       // damped spring: a = (target - pos) * K - vel * D
       const v = this.vel;
       v.x += ((target.x - p.x) * SPRING_K - v.x * SPRING_DAMP) * dt;
@@ -717,9 +921,47 @@ export class CameraRig {
       fp.z += (Math.sin(nt * SHAKE_W * 0.97 + 4.2) * 0.62 + Math.sin(nt * SHAKE_W * 1.42 + 2.9) * 0.38) * a;
     }
 
-    // ---- never dip under the waves ----------------------------------------------
-    const minY = waterHeight(fp.x, fp.z, t) + WATER_CLEARANCE;
-    if (fp.y < minY) fp.y = minY;
+    // ---- underwater plunge, Act 0 breach & wave clearance ---------------------
+    const localWaveY = waterHeight(fp.x, fp.z, t);
+    const showcaseBreachActive = this.activeMode === 'showcase' && this.showcaseElapsed < 1.6;
+    const showcaseSubmersion = showcaseBreachActive
+      ? (this.showcaseElapsed < 1.0
+        ? 1.0
+        : 1.0 - smoothstep01(clamp((this.showcaseElapsed - 1.0) / 0.55, 0, 1)))
+      : 0;
+
+    if (diveEnv > 0.001) {
+      const diveEyeY = localWaveY + this.diveEyeClearance;
+      if (diveEyeY < fp.y) {
+        fp.y += (diveEyeY - fp.y) * diveEnv;
+      }
+      fl.y -= 0.25 * diveEnv;
+    }
+
+    if (this.submersionOverride !== null) {
+      const ov = this.submersionOverride;
+      if (ov > 0.001) {
+        const ovEyeY = localWaveY + (0.45 - ov * 0.85) - Math.max(0, ov - 0.65) * 2.0;
+        if (ovEyeY < fp.y) fp.y = ovEyeY;
+      }
+      this._submersion = ov;
+    } else if (showcaseBreachActive) {
+      this._submersion = clamp(showcaseSubmersion, 0, 1);
+    } else {
+      this._submersion = clamp(diveEnv * this.divePeakSubmersion, 0, 1);
+    }
+
+    if (this.wetLensOverride !== null) {
+      this._wetLens = this.wetLensOverride;
+    }
+
+    const allowSubmerge = diveEnv > 0.001 || showcaseBreachActive || (this.submersionOverride !== null && this.submersionOverride > 0.001);
+    if (!allowSubmerge) {
+      const minY = localWaveY + WATER_CLEARANCE;
+      if (fp.y < minY) fp.y = minY;
+    } else if (fp.y < -4.8) {
+      fp.y = -4.8;
+    }
 
     // ---- roll-aware up vector: roll about the view axis --------------------------
     let vx = fl.x - fp.x;
