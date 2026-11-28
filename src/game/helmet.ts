@@ -1,30 +1,8 @@
 /**
- * helmet.ts — six closed racing helmets, rigidly hard-bound to the head bone.
- *
- * The portrait-era head (skin loft + portrait face patch + spring-boned hair,
- * including the Tide GLB head) is gone: identity now comes from six closed
- * helmet shells with a reflective visor. Each helmet is a plain rigid Mesh
- * subtree parented directly to the `head` Bone — no skinIndex/skinWeight, no
- * per-frame bone math, no spring updates. Silhouettes are deliberately
- * distinct at the back of the head and in side profile because the chase
- * camera watches the rider from behind:
- *
- *   axle  'round'     small round classic dome
- *   tide  'tailwing'  slim teardrop + twin rear gurney flaps
- *   sol   'brim'      off-road peak + rear ducktail
- *   reef  'angular'   chiseled blade ridge + brow/cheek armor
- *   kai   'aerotail'  long droplet dorsal tail
- *   jinx  'twinfin'   asymmetric side fins + slashed crown
- *
- * Paint is vertex-colored through shared channels (primary = saturated team
- * color, secondary = high-contrast foam white, ink/metal details) so one
- * material serves every shell; the visor shares a second material. Shell
- * lofts carry an unused normalized UV0 (u = ring angle, v = crown height)
- * reserved for a future decal atlas — paint channels map 1:1 onto it.
+ * helmet.ts — six 11-ring wind-tunnel sculpted racing helmets + flush panoramic iridium visors.
  */
 import * as THREE from 'three';
-import { PALETTE } from '../core/palette';
-import { createToonMaterial } from '../cel/toonMaterial';
+import { createRiderHelmetShellMaterial, createRiderVisorMaterial } from './riderMaterial';
 
 export type HelmetStyle = 'round' | 'tailwing' | 'brim' | 'angular' | 'aerotail' | 'twinfin';
 
@@ -54,74 +32,57 @@ function helmetStyleFor(driverId: string): HelmetStyle {
   return HELMET_STYLES[driverId] ?? 'round';
 }
 
-// Paint channels. Vertex colors, not textures: one shared material per
-// surface type across all six riders keeps the batch/atlas path open.
-const enum Paint {
-  Primary,     // saturated team color
-  Secondary,   // high-contrast foam white
-  Ink,         // dark navy panel lines
-  Metal,       // brushed fittings
-}
-
-const _quaternion = new THREE.Quaternion();
-const _euler = new THREE.Euler();
-
-function transform(
-  position: readonly [number, number, number] = [0, 0, 0],
-  rotation: readonly [number, number, number] = [0, 0, 0],
-  scale: readonly [number, number, number] = [1, 1, 1],
-): THREE.Matrix4 {
-  _euler.set(rotation[0], rotation[1], rotation[2]);
-  _quaternion.setFromEuler(_euler);
-  return new THREE.Matrix4().compose(
-    new THREE.Vector3(position[0], position[1], position[2]),
-    _quaternion.clone(),
-    new THREE.Vector3(scale[0], scale[1], scale[2]),
-  );
-}
-
-const _local = new THREE.Vector3();
-const _normal = new THREE.Vector3();
-const _normalMatrix = new THREE.Matrix3();
-
-/** Rigid counterpart of the body assembler: positions baked in head-bone space, no skin attributes. */
 class HelmetAssembler {
   private readonly positions: number[] = [];
   private readonly normals: number[] = [];
   private readonly colors: number[] = [];
+  private readonly surfaces: number[] = [];
+  private readonly liveries: number[] = [];
   private readonly uvs: number[] = [];
   private readonly indices: number[] = [];
 
-  constructor(
-    private readonly paint: (channel: Paint, point: THREE.Vector3) => THREE.Color,
-    private readonly uvOf: (point: THREE.Vector3) => readonly [number, number],
-  ) {}
+  private readonly _local = new THREE.Vector3();
+  private readonly _normal = new THREE.Vector3();
+  private readonly _normalMatrix = new THREE.Matrix3();
+  private readonly teamColor: THREE.Color;
 
-  append(
+  constructor(teamHex: number) {
+    this.teamColor = new THREE.Color().setHex(teamHex, THREE.NoColorSpace);
+  }
+
+  appendGeometry(
     geometry: THREE.BufferGeometry,
     localMatrix: THREE.Matrix4,
-    channel: Paint | ((point: THREE.Vector3) => Paint),
+    liveryFn: (point: THREE.Vector3) => readonly [u: number, v: number, zone: number, variant: number, ao: number],
+    overrideColor?: THREE.Color,
   ): void {
-    const source = geometry.index === null ? geometry.clone() : geometry.toNonIndexed();
-    if (source.getAttribute('normal') === undefined) source.computeVertexNormals();
-    const pos = source.getAttribute('position');
-    const normal = source.getAttribute('normal');
-    _normalMatrix.getNormalMatrix(localMatrix);
+    const pos = geometry.getAttribute('position');
+    if (geometry.getAttribute('normal') === undefined) geometry.computeVertexNormals();
+    const nrm = geometry.getAttribute('normal');
+    const index = geometry.getIndex();
+    this._normalMatrix.getNormalMatrix(localMatrix);
+    const base = this.positions.length / 3;
+    const col = overrideColor ?? this.teamColor;
 
     for (let i = 0; i < pos.count; i++) {
-      _local.fromBufferAttribute(pos, i).applyMatrix4(localMatrix);
-      _normal.fromBufferAttribute(normal, i).applyMatrix3(_normalMatrix).normalize();
-      this.positions.push(_local.x, _local.y, _local.z);
-      this.normals.push(_normal.x, _normal.y, _normal.z);
-      const picked = typeof channel === 'function' ? channel(_local) : channel;
-      const color = this.paint(picked, _local);
-      this.colors.push(color.r, color.g, color.b);
-      const uv = this.uvOf(_local);
-      this.uvs.push(uv[0], uv[1]);
+      this._local.fromBufferAttribute(pos, i).applyMatrix4(localMatrix);
+      this._normal.fromBufferAttribute(nrm, i).applyMatrix3(this._normalMatrix).normalize();
+      this.positions.push(this._local.x, this._local.y, this._local.z);
+      this.normals.push(this._normal.x, this._normal.y, this._normal.z);
+      this.colors.push(col.r, col.g, col.b);
+
+      const liv = liveryFn(this._local);
+      this.surfaces.push(0.20, 0.08, 0.90, liv[4]);
+      this.liveries.push(liv[0], liv[1], liv[2], liv[3]);
+
+      const u = 0.5 + Math.atan2(this._local.x, this._local.z) / (Math.PI * 2);
+      this.uvs.push(u - Math.floor(u), THREE.MathUtils.clamp((this._local.y + 0.04) / 0.30, 0, 1));
     }
-    const base = this.positions.length / 3 - pos.count;
-    for (let i = 0; i < pos.count; i++) this.indices.push(base + i);
-    source.dispose();
+    if (index) {
+      for (let i = 0; i < index.count; i++) this.indices.push(base + index.getX(i));
+    } else {
+      for (let i = 0; i < pos.count; i++) this.indices.push(base + i);
+    }
     geometry.dispose();
   }
 
@@ -129,7 +90,10 @@ class HelmetAssembler {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(this.normals, 3));
+    geometry.setAttribute('aOutlineNormal', new THREE.Float32BufferAttribute(this.normals, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
+    geometry.setAttribute('aSurface', new THREE.Float32BufferAttribute(this.surfaces, 4));
+    geometry.setAttribute('aLivery', new THREE.Float32BufferAttribute(this.liveries, 4));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2));
     geometry.setIndex(this.indices);
     geometry.computeBoundingSphere();
@@ -143,24 +107,24 @@ interface LoftRing {
   z: number;
   hw: number;
   hd: number;
+  chinPush?: number;
 }
 
-/**
- * Closed loft with normalized UV0 (u = angle around the crown, v = height).
- * The back of the head (−Z, theta ≈ PI) carries u ≈ 0.5 — the future atlas
- * slot for the rear graphic that identifies a rider in the chase view.
- */
-function helmetLoft(rings: readonly LoftRing[], sides: number, yMin: number, yMax: number): THREE.BufferGeometry {
+function helmetLoft(rings: readonly LoftRing[], sides: number): THREE.BufferGeometry {
   const positions: number[] = [];
-  const uvs: number[] = [];
   const indices: number[] = [];
   for (let ring = 0; ring < rings.length; ring++) {
-    const { y, z, hw, hd } = rings[ring];
-    const v = (y - yMin) / Math.max(1e-6, yMax - yMin);
+    const { y, z, hw, hd, chinPush = 0 } = rings[ring];
+    const ringFrac = ring / Math.max(1, rings.length - 1);
     for (let side = 0; side <= sides; side++) {
       const theta = (side / sides) * Math.PI * 2;
-      positions.push(Math.sin(theta) * hw, y, z + Math.cos(theta) * hd);
-      uvs.push(side / sides, v);
+      const frontWeight = Math.pow(Math.max(0, Math.cos(theta)), 2.2);
+      const jawSlope = -0.014 * Math.cos(theta) * Math.pow(1 - ringFrac, 1.6);
+      positions.push(
+        Math.sin(theta) * hw,
+        y + jawSlope,
+        z + Math.cos(theta) * hd + frontWeight * chinPush,
+      );
     }
   }
   for (let ring = 0; ring < rings.length - 1; ring++) {
@@ -172,44 +136,92 @@ function helmetLoft(rings: readonly LoftRing[], sides: number, yMin: number, yMa
       indices.push(a, b, c, b, d, c);
     }
   }
-  // Crown cap fan + rim cap fan.
   const top = rings[rings.length - 1];
   const topCenter = positions.length / 3;
-  positions.push(0, top.y + (yMax - top.y) * 0.6, top.z);
-  uvs.push(0.5, 1);
+  positions.push(0, top.y + 0.008, top.z);
   const topBase = (rings.length - 1) * (sides + 1);
   for (let side = 0; side < sides; side++) indices.push(topCenter, topBase + side, topBase + side + 1);
+
   const bottom = rings[0];
   const bottomCenter = positions.length / 3;
-  positions.push(0, bottom.y - 0.004, bottom.z);
-  uvs.push(0.5, 0);
+  positions.push(0, bottom.y - 0.003, bottom.z);
   for (let side = 0; side < sides; side++) indices.push(bottomCenter, side + 1, side);
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
 }
 
-/**
- * Partial-height arc band loft (the visor): sweeps theta across the face
- * front only, with vertical end caps so the band never shows a see-through
- * edge at grazing angles. Geometry is exact-conformance by construction —
- * see buildHelmetGeometry's inflated ring set.
- */
-function arcBandLoft(rings: readonly LoftRing[], sides: number, span: number, yMin: number, yMax: number): THREE.BufferGeometry {
+function sculptedWingLoft(
+  sections: readonly { center: readonly [number, number, number]; rx: number; ry: number; rotX?: number; rotY?: number; rotZ?: number }[],
+  sides: number,
+): THREE.BufferGeometry {
   const positions: number[] = [];
-  const uvs: number[] = [];
+  const indices: number[] = [];
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
+
+  for (let r = 0; r < sections.length; r++) {
+    const s = sections[r];
+    e.set(s.rotX ?? 0, s.rotY ?? 0, s.rotZ ?? 0);
+    q.setFromEuler(e);
+    m.compose(new THREE.Vector3(s.center[0], s.center[1], s.center[2]), q, new THREE.Vector3(1, 1, 1));
+    for (let k = 0; k <= sides; k++) {
+      const a = (k / sides) * Math.PI * 2;
+      const c = Math.cos(a);
+      const sharp = c < 0 ? 1.0 - 0.35 * (-c) : 1.0;
+      v.set(Math.sin(a) * s.rx * sharp, Math.cos(a) * s.ry, 0).applyMatrix4(m);
+      positions.push(v.x, v.y, v.z);
+    }
+  }
+  for (let r = 0; r < sections.length - 1; r++) {
+    for (let k = 0; k < sides; k++) {
+      const a = r * (sides + 1) + k;
+      const b = a + 1;
+      const c = a + sides + 1;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  const c0 = positions.length / 3;
+  positions.push(sections[0].center[0], sections[0].center[1], sections[0].center[2]);
+  for (let k = 0; k < sides; k++) indices.push(c0, k + 1, k);
+  const c1 = positions.length / 3;
+  const last = sections[sections.length - 1];
+  positions.push(last.center[0], last.center[1], last.center[2]);
+  const lastBase = (sections.length - 1) * (sides + 1);
+  for (let k = 0; k < sides; k++) indices.push(c1, lastBase + k, lastBase + k + 1);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function arcBandLoft(rings: readonly LoftRing[], sides: number, span: number): THREE.BufferGeometry {
+  const positions: number[] = [];
   const indices: number[] = [];
   for (let ring = 0; ring < rings.length; ring++) {
-    const { y, z, hw, hd } = rings[ring];
-    const v = (y - yMin) / Math.max(1e-6, yMax - yMin);
+    const { y, z, hw, hd, chinPush = 0 } = rings[ring];
+    // Softly tuck temple edges and top/bottom lips flush into the eyeport gasket
+    const vNorm = ring / (rings.length - 1);
     for (let side = 0; side <= sides; side++) {
-      const theta = -span * 0.5 + (span * side) / sides;
-      positions.push(Math.sin(theta) * hw, y, z + Math.cos(theta) * hd);
-      uvs.push(side / sides, v);
+      const uNorm = side / sides;
+      const theta = -span * 0.5 + span * uNorm;
+      const frontWeight = Math.pow(Math.max(0, Math.cos(theta)), 2.2);
+      const edgeTuck = 1.0 - 0.015 * Math.pow(Math.abs(uNorm * 2 - 1), 3.0);
+      const lipTuck = 1.0 - 0.012 * Math.pow(Math.abs(vNorm * 2 - 1), 3.0);
+      const noseDip = ring === 0 ? -0.008 * Math.exp(-Math.pow(theta / 0.24, 2)) : 0;
+      positions.push(
+        Math.sin(theta) * hw * edgeTuck,
+        y + noseDip,
+        z + Math.cos(theta) * hd * lipTuck + frontWeight * chinPush,
+      );
     }
   }
   for (let ring = 0; ring < rings.length - 1; ring++) {
@@ -221,7 +233,6 @@ function arcBandLoft(rings: readonly LoftRing[], sides: number, span: number, yM
       indices.push(a, b, c, b, d, c);
     }
   }
-  // Vertical end caps closing the band's thickness at each temple edge.
   for (const end of [0, sides]) {
     const center = positions.length / 3;
     let cy = 0;
@@ -231,7 +242,6 @@ function arcBandLoft(rings: readonly LoftRing[], sides: number, span: number, yM
       cz += positions[(ring * (sides + 1) + end) * 3 + 2];
     }
     positions.push(0, cy / rings.length, cz / rings.length);
-    uvs.push(end === 0 ? 0 : 1, 0.5);
     for (let ring = 0; ring < rings.length - 1; ring++) {
       const a = ring * (sides + 1) + end;
       const b = (ring + 1) * (sides + 1) + end;
@@ -241,196 +251,54 @@ function arcBandLoft(rings: readonly LoftRing[], sides: number, span: number, yM
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
 }
 
-/** A hard-surface tapered plate (local copy: riderMesh's helper is module-private). */
-function plateGeometry(bottomWidth: number, topWidth: number, height: number, depth: number): THREE.BufferGeometry {
-  const by = -height * 0.5;
-  const ty = height * 0.5;
-  const bd = depth * 0.5;
-  const vertices = [
-    -bottomWidth * 0.5, by, -bd, bottomWidth * 0.5, by, -bd,
-    -topWidth * 0.5, ty, -bd, topWidth * 0.5, ty, -bd,
-    -bottomWidth * 0.5, by, bd, bottomWidth * 0.5, by, bd,
-    -topWidth * 0.5, ty, bd, topWidth * 0.5, ty, bd,
-  ];
-  const faces = [
-    0, 2, 1, 1, 2, 3,
-    4, 5, 6, 5, 7, 6,
-    0, 4, 2, 2, 4, 6,
-    1, 3, 5, 3, 7, 5,
-    2, 6, 3, 3, 6, 7,
-    0, 1, 4, 1, 5, 4,
-  ];
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  geometry.setIndex(faces);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-// ---------------------------------------------------------------- paint ----
-
-function paintColor(channel: Paint, team: THREE.Color): THREE.Color {
-  switch (channel) {
-    case Paint.Primary: return team;
-    case Paint.Secondary: return new THREE.Color().setHex(PALETTE.foam, THREE.NoColorSpace);
-    case Paint.Ink: return new THREE.Color().setHex(PALETTE.ink, THREE.NoColorSpace);
-    case Paint.Metal: return new THREE.Color().setHex(0x8b98ad, THREE.NoColorSpace);
-  }
-}
-
-/** UV fallback for appended plates: planar map over the helmet silhouette. */
-function uvOfPoint(point: THREE.Vector3): readonly [number, number] {
-  const u = 0.5 + Math.atan2(point.x, point.z) / (Math.PI * 2);
-  return [u - Math.floor(u), THREE.MathUtils.clamp((point.y + 0.04) / 0.34, 0, 1)];
-}
-
-// ------------------------------------------------------------- material ----
-// One shared shell material + one shared visor material for the whole grid:
-// paint varies through vertex colors, so all six shells stay batch-compatible.
-
-let shellMaterial: THREE.ShaderMaterial | null = null;
-function getShellMaterial(): THREE.ShaderMaterial {
-  if (shellMaterial) return shellMaterial;
-  shellMaterial = createToonMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    rimColor: PALETTE.sparkle,
-    rimStrength: 0.85,
-    rimPower: 2.1,
-    rimThreshold: 0.5,
-    specColor: PALETTE.sparkle,
-    specThreshold: 0.8,
-  });
-  shellMaterial.name = 'RiderHelmetToon';
-  shellMaterial.uniforms.uShadowFloor.value.setHex(0x3a3560, THREE.NoColorSpace);
-  return shellMaterial;
-}
-
-let visorMaterial: THREE.ShaderMaterial | null = null;
-function getVisorMaterial(): THREE.ShaderMaterial {
-  if (visorMaterial) return visorMaterial;
-  visorMaterial = createToonMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    rimColor: 0x9fdcff,
-    rimStrength: 1.6,
-    rimPower: 1.6,
-    rimThreshold: 0.34,
-    specColor: 0xffffff,
-    specThreshold: 0.42,
-  });
-  visorMaterial.name = 'RiderHelmetVisorToon';
-  // Smoked lens: the broad low-threshold Blinn band reads as a mirror streak.
-  visorMaterial.uniforms.uShadowFloor.value.setHex(0x232c4e, THREE.NoColorSpace);
-  return visorMaterial;
-}
-
-/** Dark smoked base the visor tint multiplies; per-driver hue via vertex color. */
 const VISOR_TINTS: Record<string, number> = {
-  axle: 0x8fb7d8,
-  tide: 0x6fe3f2,
-  sol: 0xffd98a,
-  reef: 0xff9a86,
-  kai: 0x8fffc2,
-  jinx: 0xc9a6ff,
+  axle: 0x62b4ff,
+  tide: 0x3ef0ff,
+  sol: 0xffc64b,
+  reef: 0xff6e54,
+  kai: 0x4ef59f,
+  jinx: 0xb985ff,
 };
 
-// ---------------------------------------------------------- shell specs ----
-// Crown profiles follow real full-face references (Shoei X-Fourteen /
-// AGV Pista GP / Bell Moto): a WIDE top ring closed by a near-flat cap fan —
-// the highest point sits mid-shell and eases into the nape. A pinched top
-// ring + tall cap reads as a pointy egg, which is exactly what we shipped
-// first and users called ugly; real helmets round off long before the apex.
+const RIM_Y = -0.044;
+const APEX_Y = 0.230;
 
-interface HelmetSpec {
-  rings: LoftRing[];
-  apex: number; // crown cap fan center height, just above the top ring
+// Smooth 11-ring dome curve (eliminates polygonal side facets from the previous 6-ring profile)
+function makeDomeRings(scaleHw: number, scaleHd: number, aftDrift: number, tallness: number): LoftRing[] {
+  const specs = [
+    { t: 0.00, hw: 0.112, hd: 0.122, chin: 0.022, z: -0.008 },
+    { t: 0.12, hw: 0.124, hd: 0.130, chin: 0.026, z: -0.006 },
+    { t: 0.26, hw: 0.132, hd: 0.136, chin: 0.022, z: -0.005 },
+    { t: 0.42, hw: 0.137, hd: 0.138, chin: 0.012, z: -0.006 },
+    { t: 0.56, hw: 0.135, hd: 0.136, chin: 0.006, z: -0.008 },
+    { t: 0.68, hw: 0.129, hd: 0.130, chin: 0.002, z: -0.012 },
+    { t: 0.78, hw: 0.118, hd: 0.120, chin: 0.000, z: -0.016 },
+    { t: 0.87, hw: 0.102, hd: 0.106, chin: 0.000, z: -0.022 },
+    { t: 0.94, hw: 0.080, hd: 0.086, chin: 0.000, z: -0.028 },
+    { t: 0.985, hw: 0.048, hd: 0.056, chin: 0.000, z: -0.032 },
+  ];
+  return specs.map((s) => ({
+    y: RIM_Y + s.t * (APEX_Y * tallness - RIM_Y),
+    z: s.z - aftDrift * s.t,
+    hw: s.hw * scaleHw,
+    hd: s.hd * scaleHd,
+    chinPush: s.chin,
+  }));
 }
 
-const RIM_Y = -0.034;
-
-const HELMET_SPECS: Record<HelmetStyle, HelmetSpec> = {
-  // Small round classic: symmetric dome.
-  round: {
-    apex: 0.244,
-    rings: [
-      { y: RIM_Y, z: -0.004, hw: 0.112, hd: 0.12 },
-      { y: 0.03, z: -0.002, hw: 0.13, hd: 0.136 },
-      { y: 0.1, z: -0.004, hw: 0.136, hd: 0.138 },
-      { y: 0.16, z: -0.01, hw: 0.122, hd: 0.124 },
-      { y: 0.205, z: -0.016, hw: 0.092, hd: 0.096 },
-      { y: 0.228, z: -0.02, hw: 0.052, hd: 0.058 },
-    ],
-  },
-  // Slim teardrop: crown biased slightly aft for the gurney flaps.
-  tailwing: {
-    apex: 0.238,
-    rings: [
-      { y: RIM_Y, z: -0.018, hw: 0.108, hd: 0.124 },
-      { y: 0.03, z: -0.014, hw: 0.124, hd: 0.132 },
-      { y: 0.1, z: -0.012, hw: 0.13, hd: 0.128 },
-      { y: 0.16, z: -0.022, hw: 0.114, hd: 0.11 },
-      { y: 0.2, z: -0.032, hw: 0.084, hd: 0.082 },
-      { y: 0.222, z: -0.038, hw: 0.048, hd: 0.05 },
-    ],
-  },
-  // Off-road: taller MX crown, still a rounded dome.
-  brim: {
-    apex: 0.252,
-    rings: [
-      { y: RIM_Y, z: -0.006, hw: 0.114, hd: 0.122 },
-      { y: 0.03, z: -0.004, hw: 0.132, hd: 0.136 },
-      { y: 0.1, z: -0.006, hw: 0.138, hd: 0.136 },
-      { y: 0.16, z: -0.014, hw: 0.126, hd: 0.12 },
-      { y: 0.21, z: -0.022, hw: 0.096, hd: 0.092 },
-      { y: 0.234, z: -0.027, hw: 0.054, hd: 0.056 },
-    ],
-  },
-  // Chiseled: flatter crown; the ridge plates carry the top line.
-  angular: {
-    apex: 0.236,
-    rings: [
-      { y: RIM_Y, z: -0.004, hw: 0.118, hd: 0.118 },
-      { y: 0.03, z: -0.004, hw: 0.134, hd: 0.128 },
-      { y: 0.1, z: -0.008, hw: 0.132, hd: 0.124 },
-      { y: 0.155, z: -0.016, hw: 0.118, hd: 0.11 },
-      { y: 0.198, z: -0.022, hw: 0.088, hd: 0.084 },
-      { y: 0.22, z: -0.026, hw: 0.052, hd: 0.052 },
-    ],
-  },
-  // Long droplet dorsal tail: crown runs into the low tail cone.
-  aerotail: {
-    apex: 0.224,
-    rings: [
-      { y: RIM_Y, z: -0.008, hw: 0.11, hd: 0.12 },
-      { y: 0.03, z: -0.008, hw: 0.126, hd: 0.132 },
-      { y: 0.1, z: -0.014, hw: 0.13, hd: 0.126 },
-      { y: 0.15, z: -0.028, hw: 0.108, hd: 0.1 },
-      { y: 0.188, z: -0.048, hw: 0.08, hd: 0.07 },
-      { y: 0.208, z: -0.062, hw: 0.046, hd: 0.04 },
-    ],
-  },
-  // Slash-cut crown, asymmetric fins added as plates below.
-  twinfin: {
-    apex: 0.242,
-    rings: [
-      { y: RIM_Y, z: -0.004, hw: 0.114, hd: 0.12 },
-      { y: 0.03, z: -0.002, hw: 0.13, hd: 0.134 },
-      { y: 0.1, z: -0.006, hw: 0.136, hd: 0.132 },
-      { y: 0.16, z: -0.012, hw: 0.118, hd: 0.114 },
-      { y: 0.203, z: -0.018, hw: 0.086, hd: 0.086 },
-      { y: 0.226, z: -0.022, hw: 0.05, hd: 0.054 },
-    ],
-  },
+const HELMET_SPECS: Record<HelmetStyle, LoftRing[]> = {
+  round:    makeDomeRings(1.00, 1.00, 0.000, 1.00),
+  tailwing: makeDomeRings(0.96, 1.01, 0.020, 0.98),
+  brim:     makeDomeRings(1.01, 1.01, 0.004, 1.03),
+  angular:  makeDomeRings(1.02, 0.98, 0.008, 0.98),
+  aerotail: makeDomeRings(0.97, 1.01, 0.036, 0.94),
+  twinfin:  makeDomeRings(1.00, 1.00, 0.006, 0.99),
 };
-
-// -------------------------------------------------------------- geometry ----
 
 const geometryCache = new Map<string, { shell: THREE.BufferGeometry; visor: THREE.BufferGeometry }>();
 
@@ -439,100 +307,124 @@ function buildHelmetGeometry(style: HelmetStyle, driverId: string, color: number
   const cached = geometryCache.get(key);
   if (cached) return cached;
 
-  const spec = HELMET_SPECS[style];
-  const sides = detailed ? 14 : 10;
-  const team = new THREE.Color().setHex(color, THREE.NoColorSpace);
-  const out = new HelmetAssembler((channel) => paintColor(channel, team), uvOfPoint);
+  const rings = HELMET_SPECS[style];
+  const sides = detailed ? 24 : 14;
+  const wingSides = detailed ? 14 : 10;
+  const yMax = rings[rings.length - 1].y + 0.008;
 
-  // Shell base + high-contrast graphics on the BACK and SIDES: the chase
-  // camera watches the rider from behind, so the identity stripe runs down
-  // the nape (theta ≈ ±PI) with twin side stripes at the temples — not a
-  // face-only decal.
-  out.append(helmetLoft(spec.rings, sides, RIM_Y, spec.apex), new THREE.Matrix4(), (point) => {
+  const out = new HelmetAssembler(color);
+
+  out.appendGeometry(helmetLoft(rings, sides), new THREE.Matrix4(), (point) => {
     const theta = Math.abs(Math.atan2(point.x, point.z)); // 0 = face, PI = nape
-    const rear = Math.PI - theta;
-    const side = Math.abs(theta - Math.PI * 0.5);
-    if (point.y < -0.012) return Paint.Ink;                        // rim band
-    if (point.y > spec.apex - 0.035) return Paint.Secondary;        // crown tip
-    if (rear < 0.34 && point.y > 0.02) return Paint.Secondary;      // rear spine stripe
-    if (side < 0.3 && point.y > 0.0 && point.y < 0.19) return Paint.Secondary; // temple stripes
-    return Paint.Primary;
+    const v = THREE.MathUtils.clamp((point.y - RIM_Y) / Math.max(1e-6, yMax - RIM_Y), 0, 1);
+    const ao = point.y < -0.01 ? 0.72 : 0.96;
+    return [theta, v, 3, 0, ao];
   });
 
-  const plate = (
-    channel: Paint,
-    position: readonly [number, number, number],
-    size: readonly [number, number, number, number],
-    rotation: readonly [number, number, number] = [0, 0, 0],
-  ) => out.append(plateGeometry(size[0], size[1], size[2], size[3]), transform(position, rotation), channel);
+  // Brushed titanium visor temple pivot pods
+  for (const sgn of [-1, 1]) {
+    out.appendGeometry(
+      new THREE.CylinderGeometry(0.020, 0.022, 0.010, detailed ? 14 : 8),
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(0.130 * sgn, 0.062, 0.020),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI * 0.5)),
+        new THREE.Vector3(1, 1, 1),
+      ),
+      () => [0, 0.5, 3, 2, 0.94],
+    );
+  }
 
-  // Per-style rigid attachments. All silhouette work happens here — the loft
-  // stays cheap and shared in spirit, the plates carry the identity.
+  const addWing = (
+    sections: readonly { center: readonly [number, number, number]; rx: number; ry: number; rotX?: number; rotY?: number; rotZ?: number }[],
+    variant = 1,
+  ) => out.appendGeometry(
+    sculptedWingLoft(sections, wingSides),
+    new THREE.Matrix4(),
+    (point) => {
+      const theta = Math.abs(Math.atan2(point.x, point.z));
+      const v = THREE.MathUtils.clamp((point.y - RIM_Y) / Math.max(1e-6, yMax - RIM_Y), 0, 1);
+      return [theta, v, 3, variant, 0.94];
+    },
+  );
+
   switch (style) {
     case 'round':
-      // Minimal classic: small round intake dot on the crown.
-      out.append(
-        new THREE.SphereGeometry(1, detailed ? 10 : 8, detailed ? 7 : 5),
-        transform([0, spec.apex + 0.004, -0.024], [0, 0, 0], [0.02, 0.012, 0.02]),
-        Paint.Metal,
-      );
+      addWing([
+        { center: [0, 0.208, 0.024], rx: 0.028, ry: 0.012, rotX: 0.35 },
+        { center: [0, 0.228, -0.036], rx: 0.034, ry: 0.014, rotX: 0.05 },
+        { center: [0, 0.206, -0.106], rx: 0.022, ry: 0.009, rotX: -0.35 },
+      ], 1);
       break;
-    case 'tailwing': {
-      // Twin gurney flaps straddling the nape + dark nape panel.
-      plate(Paint.Secondary, [0.056, 0.115, -0.15], [0.052, 0.078, 0.11, 0.02], [-0.3, 0.14, 0.1]);
-      plate(Paint.Secondary, [-0.056, 0.115, -0.15], [0.052, 0.078, 0.11, 0.02], [-0.3, -0.14, -0.1]);
-      plate(Paint.Ink, [0, 0.05, -0.152], [0.1, 0.12, 0.05, 0.018], [-0.24, 0, 0]);
+    case 'tailwing':
+      for (const sgn of [-1, 1]) {
+        addWing([
+          { center: [0.040 * sgn, 0.160, -0.092], rx: 0.015, ry: 0.022, rotY: 0.24 * sgn },
+          { center: [0.054 * sgn, 0.146, -0.144], rx: 0.017, ry: 0.030, rotY: 0.30 * sgn },
+          { center: [0.062 * sgn, 0.120, -0.190], rx: 0.008, ry: 0.018, rotY: 0.32 * sgn },
+        ], 1);
+      }
       break;
-    }
-    case 'brim': {
-      // Off-road peak riding above the visor brow + rear ducktail.
-      plate(Paint.Secondary, [0, 0.138, 0.152], [0.22, 0.15, 0.024, 0.12], [0.2, 0, 0]);
-      plate(Paint.Ink, [0, 0.124, 0.138], [0.18, 0.13, 0.012, 0.09], [0.2, 0, 0]);
-      plate(Paint.Secondary, [0, 0.09, -0.142], [0.16, 0.1, 0.05, 0.1], [-0.34, 0, 0]);
+    case 'brim':
+      // Sleek tucked MX brow peak flush with brow curve + rear ducktail
+      addWing([
+        { center: [-0.096, 0.122, 0.082], rx: 0.012, ry: 0.007, rotY: 0.55, rotZ: -0.22 },
+        { center: [0, 0.140, 0.158], rx: 0.058, ry: 0.011, rotX: 0.20 },
+        { center: [0.096, 0.122, 0.082], rx: 0.012, ry: 0.007, rotY: -0.55, rotZ: 0.22 },
+      ], 1);
+      addWing([
+        { center: [-0.060, 0.094, -0.132], rx: 0.018, ry: 0.011 },
+        { center: [0, 0.114, -0.164], rx: 0.048, ry: 0.016, rotX: -0.35 },
+        { center: [0.060, 0.094, -0.132], rx: 0.018, ry: 0.011 },
+      ], 1);
       break;
-    }
-    case 'angular': {
-      // Chiseled tech: crown blade ridge, ink nape panel and a pair of
-      // swept-back temple blades — edges live on the back half, the face
-      // stays one clean visor.
-      plate(Paint.Secondary, [0, 0.198, -0.024], [0.042, 0.026, 0.1, 0.11], [-0.1, 0, 0]);
-      plate(Paint.Ink, [0, 0.1, -0.15], [0.12, 0.09, 0.07, 0.02], [-0.2, 0, 0]);
-      plate(Paint.Metal, [0.118, 0.15, -0.055], [0.032, 0.02, 0.09, 0.045], [0.06, 0.5, -0.12]);
-      plate(Paint.Metal, [-0.118, 0.15, -0.055], [0.032, 0.02, 0.09, 0.045], [0.06, -0.5, 0.12]);
+    case 'angular':
+      addWing([
+        { center: [0, 0.194, 0.032], rx: 0.016, ry: 0.022 },
+        { center: [0, 0.214, -0.034], rx: 0.022, ry: 0.030 },
+        { center: [0, 0.180, -0.118], rx: 0.013, ry: 0.020 },
+      ], 1);
+      for (const sgn of [-1, 1]) {
+        addWing([
+          { center: [0.106 * sgn, 0.126, 0.004], rx: 0.012, ry: 0.018 },
+          { center: [0.118 * sgn, 0.138, -0.068], rx: 0.014, ry: 0.022 },
+          { center: [0.100 * sgn, 0.142, -0.116], rx: 0.007, ry: 0.013 },
+        ], 2);
+      }
       break;
-    }
-    case 'aerotail': {
-      // Dorsal spine fin continuing the droplet.
-      plate(Paint.Secondary, [0, 0.2, -0.1], [0.046, 0.02, 0.1, 0.15], [-0.42, 0, 0]);
-      plate(Paint.Ink, [0, 0.15, -0.118], [0.026, 0.014, 0.08, 0.12], [-0.4, 0, 0]);
+    case 'aerotail':
+      addWing([
+        { center: [0, 0.186, 0.010], rx: 0.022, ry: 0.022 },
+        { center: [0, 0.192, -0.062], rx: 0.026, ry: 0.030 },
+        { center: [0, 0.162, -0.140], rx: 0.020, ry: 0.026 },
+        { center: [0, 0.122, -0.196], rx: 0.008, ry: 0.015 },
+      ], 1);
       break;
-    }
-    case 'twinfin': {
-      // Asymmetric fins: tall right, short left — the messy gambler signature.
-      plate(Paint.Secondary, [0.128, 0.128, -0.048], [0.05, 0.022, 0.15, 0.075], [-0.12, 0.1, -0.3]);
-      plate(Paint.Secondary, [-0.12, 0.108, -0.04], [0.04, 0.018, 0.09, 0.06], [-0.1, -0.08, 0.34]);
-      plate(Paint.Ink, [0.01, 0.228, -0.018], [0.055, 0.03, 0.03, 0.07], [-0.08, 0, -0.22]);
+    case 'twinfin':
+      addWing([
+        { center: [0.100, 0.122, 0.012], rx: 0.012, ry: 0.020 },
+        { center: [0.120, 0.148, -0.048], rx: 0.015, ry: 0.034 },
+        { center: [0.112, 0.170, -0.104], rx: 0.007, ry: 0.020 },
+      ], 1);
+      addWing([
+        { center: [-0.098, 0.114, 0.008], rx: 0.010, ry: 0.016 },
+        { center: [-0.112, 0.124, -0.044], rx: 0.012, ry: 0.022 },
+        { center: [-0.102, 0.132, -0.088], rx: 0.006, ry: 0.013 },
+      ], 1);
       break;
-    }
   }
 
   const shell = out.finish(`helmet-shell-${style}`);
 
-  // Reflective visor: the shell's own front slice rebuilt as a parallel
-  // surface — boundary rings are interpolated at the band's exact heights
-  // (the shell between rings is a ruled surface) and every cross-section is
-  // uniformly inflated about its centerline. Conformance is exact by
-  // construction: the band can never sink behind a facet or lift off the
-  // shell, at any angle.
-  const tint = new THREE.Color(VISOR_TINTS[driverId] ?? 0x8fb7d8).multiplyScalar(0.32);
-  const dark = new THREE.Color().setHex(0x10131f, THREE.NoColorSpace);
+  // Flush wrap-around panoramic iridium visor
+  const tint = new THREE.Color(VISOR_TINTS[driverId] ?? 0x62b4ff);
+  const dark = new THREE.Color().setHex(0x16223c, THREE.NoColorSpace);
   const profileAtY = (y: number): LoftRing => {
-    let a = spec.rings[0];
-    let b = spec.rings[spec.rings.length - 1];
-    for (let i = 0; i < spec.rings.length - 1; i++) {
-      if (y >= spec.rings[i].y && y <= spec.rings[i + 1].y) {
-        a = spec.rings[i];
-        b = spec.rings[i + 1];
+    let a = rings[0];
+    let b = rings[rings.length - 1];
+    for (let i = 0; i < rings.length - 1; i++) {
+      if (y >= rings[i].y && y <= rings[i + 1].y) {
+        a = rings[i];
+        b = rings[i + 1];
         break;
       }
     }
@@ -544,13 +436,14 @@ function buildHelmetGeometry(style: HelmetStyle, driverId: string, color: number
       z: a.z + (b.z - a.z) * t,
       hw: a.hw + (b.hw - a.hw) * t,
       hd: a.hd + (b.hd - a.hd) * t,
+      chinPush: (a.chinPush ?? 0) + ((b.chinPush ?? 0) - (a.chinPush ?? 0)) * t,
     };
   };
-  const VISOR_Y0 = 0.0;
+  const VISOR_Y0 = 0.014;
   const VISOR_Y1 = 0.118;
-  const INFLATE = 1.05;
+  const INFLATE = 1.022;
   const visorRings: LoftRing[] = [profileAtY(VISOR_Y0)];
-  for (const ring of spec.rings) {
+  for (const ring of rings) {
     if (ring.y > VISOR_Y0 && ring.y < VISOR_Y1) visorRings.push({ ...ring });
   }
   visorRings.push(profileAtY(VISOR_Y1));
@@ -559,25 +452,25 @@ function buildHelmetGeometry(style: HelmetStyle, driverId: string, color: number
     z: ring.z,
     hw: ring.hw * INFLATE,
     hd: ring.hd * INFLATE,
+    chinPush: (ring.chinPush ?? 0) * INFLATE,
   }));
-  const visorSides = sides % 2 === 0 ? sides : sides + 1;
-  const visorOut = new HelmetAssembler((_, point) => {
-    const t = THREE.MathUtils.clamp((point.y - VISOR_Y0) / (VISOR_Y1 - VISOR_Y0), 0, 1);
-    return dark.clone().lerp(tint, 0.12 + 0.88 * t);
-  }, uvOfPoint);
-  visorOut.append(arcBandLoft(inflated, visorSides, 1.5, VISOR_Y0, VISOR_Y1), new THREE.Matrix4(), Paint.Primary);
+  const visorSides = Math.max(20, sides);
+  const visorOut = new HelmetAssembler(color);
+  visorOut.appendGeometry(
+    arcBandLoft(inflated, visorSides, 1.88),
+    new THREE.Matrix4(),
+    (point) => {
+      const t = THREE.MathUtils.clamp((point.y - VISOR_Y0) / (VISOR_Y1 - VISOR_Y0), 0, 1);
+      return [0, t, 3, 0, 0.98];
+    },
+    dark.clone().lerp(tint, 0.65),
+  );
   const visor = visorOut.finish(`helmet-visor-${style}`);
-  // Smooth geometric normals let the toon bands wrap the band exactly like
-  // the shell it parallels; the glass-frame ink border comes from the shared
-  // outline hull (addOutline in rider.ts), which sits safely outside this
-  // uniformly-inflated surface.
 
   const built = { shell, visor };
   geometryCache.set(key, built);
   return built;
 }
-
-// --------------------------------------------------------------- builder ----
 
 export function buildHelmet(
   head: THREE.Bone,
@@ -586,49 +479,32 @@ export function buildHelmet(
   detailed: boolean,
 ): Helmet {
   const style = helmetStyleFor(look.driverId);
-  // Team color bakes into the cached geometry's vertex colors at build time;
-  // each (driver, color, detail) combination caches its own shell, and all
-  // shells share the two module materials.
   const { shell, visor } = buildHelmetGeometry(style, look.driverId, color, detailed);
 
   const object = new THREE.Group();
   object.name = `rider-helmet-${look.driverId}`;
   head.add(object);
 
-  const shellMesh = new THREE.Mesh(shell, getShellMaterial());
+  const shellMesh = new THREE.Mesh(shell, createRiderHelmetShellMaterial());
   shellMesh.name = 'rider-helmet-shell';
   shellMesh.userData.assetClass = 'rigid-helmet-shell';
-  // No interior Sobel ink on the helmet: the shell + its attachment plates
-  // carry many hard folds that the near-field edge pass turns into line
-  // noise exactly where the chase camera sits (full strength ≤9m, gone by
-  // 26m) — which is why far riders read clean while the player's own helmet
-  // scribbles. The helmet owns its contours through the inverted-hull
-  // outline alone, the same look far riders already have.
-  shellMesh.userData.noInk = true;
+  // Keep helmet ON LAYER_INK so PrePass depth/normal occludes boat wings behind helmet cleanly!
   shellMesh.frustumCulled = false;
   object.add(shellMesh);
 
-  const visorMesh = new THREE.Mesh(visor, getVisorMaterial());
+  const visorMesh = new THREE.Mesh(visor, createRiderVisorMaterial());
   visorMesh.name = 'rider-helmet-visor';
   visorMesh.userData.assetClass = 'rigid-helmet-visor';
-  // Surface detail, not flat-ink silhouette (same contract the old Face
-  // Patch used); the glass frame is drawn by the shared outline hull.
-  visorMesh.userData.noInk = true;
   visorMesh.frustumCulled = false;
   object.add(visorMesh);
 
   return { object, shell: shellMesh, visor: visorMesh, driverId: look.driverId, style, detailed };
 }
 
-/**
- * Remove the helmet subtree. Geometries and materials stay: they are shared
- * across the grid (and across driver re-selection) through the module cache.
- */
 export function disposeHelmet(helmet: Helmet): void {
   helmet.object.removeFromParent();
 }
 
-/** Harness/debug snapshot: rigidity proof + per-style identity evidence. */
 export function helmetDebugInfo(helmet: Helmet | null): {
   driverId: string;
   style: string;

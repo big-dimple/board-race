@@ -92,6 +92,16 @@ const TUNING = {
   // the bow. Small, damped, suppressed while taunting.
   headSteerLook: 0.3,
 
+  // Athletic corner hang-off + wave heave suspension + aero speed tuck.
+  hipShiftMax: 0.032,
+  chestYaw: 0.14,
+  heaveGain: 0.011,
+  heaveMax: 0.022,
+  heaveOmega: 11, heaveZeta: 0.65,
+  tuckStartSpeed: 22,
+  tuckFullSpeed: 42,
+  tuckChest: 0.11,
+
   // Taunt: a alongside rival gets a square head turn for ~1.6s, then a long
   // personal cooldown keeps it a spice, not a loop. No raised fist — the
   // whole grid pumping one arm read as a mechanical puppet wave.
@@ -170,6 +180,8 @@ export class Rider {
   private readonly tauntS = new Spring();
   private readonly boatPitchS = new Spring();
   private readonly boatRollS = new Spring();
+  private readonly heaveS = new Spring();
+  private lastBoatY = Number.NaN;
   private tauntRemaining = 0;
   private tauntCooldownUntil = 0;
   private tauntSide = 1;
@@ -237,7 +249,7 @@ export class Rider {
     this.solveArm(-1, shoulderR, elbowR, handR, RIDER_GRIP_LOCAL.right, 0);
     this.skin = buildSkinnedRider(root, this.j, opts.color, this.detailedInk, opts.look);
     if (opts.detailedInk !== false) {
-      addOutline(root);
+      addOutline(root, { width: 0.48, color: 0x101830 });
       markInk(root);
     } else {
       this.skin.mesh.layers.enable(LAYER_INK);
@@ -389,6 +401,18 @@ export class Rider {
 
     // Idle weight: 1 at a standstill, 0 at racing speed (locked-in bracing).
     const idleW = 1 - clamp(boat.speed / T.lockSpeed, 0, 1);
+    const raceW = 1 - idleW;
+
+    // High-speed aerodynamic fairing tuck (smoothly drops chest over helm above ~22 m/s).
+    const tuckT = clamp((boat.speed - T.tuckStartSpeed) / Math.max(1, T.tuckFullSpeed - T.tuckStartSpeed), 0, 1) * (1 - air * 0.7);
+    const tuckAngle = tuckT * T.tuckChest;
+
+    // Active wave-heave suspension absorption via knees/pelvis.
+    const rawVy = Number.isFinite(this.lastBoatY) && dt > 1e-4 ? (boat.position.y - this.lastBoatY) / dt : 0;
+    this.lastBoatY = boat.position.y;
+    const clampedVy = Math.abs(rawVy) < 25 ? rawVy : 0;
+    const heaveTarget = clamp(-clampedVy * T.heaveGain, -T.heaveMax, T.heaveMax) * (1 - air * 0.65);
+    const heaveDrop = this.heaveS.update(heaveTarget, T.heaveOmega, T.heaveZeta, dt);
 
     // Secondary motion: rider lags the boat's pitch/roll by a slow spring.
     const q = boat.quaternion;
@@ -398,53 +422,64 @@ export class Rider {
     const boatRoll = Math.asin(clamp(this.tmp.y, -1, 1)); // + = rolled left
     const lagP = boatPitch - this.boatPitchS.update(boatPitch, T.followOmega, T.followZeta, dt);
     const lagR = boatRoll - this.boatRollS.update(boatRoll, T.followOmega, T.followZeta, dt);
-    const secP = clamp(lagP * T.followGain, -T.followMax, T.followMax) * idleW;
-    const secR = clamp(lagR * T.followGain, -T.followMax, T.followMax) * idleW;
+    const secP = clamp(lagP * T.followGain, -T.followMax, T.followMax) * (0.35 + 0.65 * idleW);
+    const secR = clamp(lagR * T.followGain, -T.followMax, T.followMax) * (0.35 + 0.65 * idleW);
 
-    // Breathing + micro vibration (two incommensurate sines, no noise state).
+    // Organic breathing & micro exertion motion across all speeds (staggered per racer).
     const tp = t + this.phase;
-    const breath = Math.sin(tp * 2 * Math.PI * T.breathHz) * T.breathAmp * idleW;
-    const bob = Math.sin(tp * 2 * Math.PI * T.breathHz + 0.6) * T.breathBob * idleW;
+    const breathHz = T.breathHz + raceW * 0.32;
+    const breathAmp = T.breathAmp * (idleW + raceW * 0.42);
+    const breath = Math.sin(tp * 2 * Math.PI * breathHz) * breathAmp;
+    const bob = Math.sin(tp * 2 * Math.PI * breathHz + 0.6) * T.breathBob * (idleW + raceW * 0.35);
+    const idleShift = Math.sin(tp * 1.15) * 0.009 * idleW;
+    const idleGlance = Math.sin(tp * 0.65) * 0.06 * idleW;
     const vib = (Math.sin(tp * T.vibF1) + Math.sin(tp * T.vibF2)) * 0.5 * T.vibAmp * boat.rpm;
 
+    // Lateral hip corner hang-off proportional to cornering lean
+    const hipHangX = (lean / T.leanMax) * T.hipShiftMax + idleShift;
+
     // ------------------------------------------------------ composite ----
-    // Hips: lean roll, drift twist, crouch drop, breathing bob.
+    // Hips: lean roll, subtle corner hang-off, drift twist, heave + breathing bob.
     j.hips.rotation.set(
       -air * T.airBodyOpen * 0.4 + flight * T.airBodyOpen * 0.4,
       drift,
       lean * T.leanHips + secR * 0.5,
     );
-    j.hips.position.y = this.hipsBaseY + bob;
+    j.hips.position.x = hipHangX;
+    j.hips.position.y = this.hipsBaseY + bob + heaveDrop - Math.abs(crouch) * 0.015;
 
-    // Spine: baked forward hunch + weight shift, lean, breathing and secondary
-    // lag. The riding crouch is never straightened into a pose.
+    // Spine & chest: baked crouch + pitch + aero tuck + apex chest yaw.
     j.spine.rotation.set(
-      POSE.hunchSpine + pitch + breath + secP - air * T.airBodyOpen - flight * T.flightChestOpen,
-      0,
+      POSE.hunchSpine + pitch + breath + secP + tuckAngle * 0.55 - air * T.airBodyOpen - flight * T.flightChestOpen,
+      -(lean / T.leanMax) * T.chestYaw * 0.45,
       lean * T.leanSpine,
     );
     j.chest.rotation.set(
-      POSE.hunchChest + pitch * 0.4 + secP * 0.5,
-      drift * 0.3,
+      POSE.hunchChest + pitch * 0.4 + secP * 0.5 + tuckAngle * 0.45,
+      drift * 0.3 - (lean / T.leanMax) * T.chestYaw * 0.55,
       lean * T.leanChest,
     );
 
-    // Head: counter-lean, tips up airborne, eyes the steering direction and
-    // turns squarely at a taunted rival.
+    // Head: horizon counter-lean, tips up cleanly through high-speed tuck & air,
+    // eyes into turn apex, subtle ready readiness look at idle.
     j.head.rotation.set(
-      POSE.headTiltUp - air * T.airHeadUp - pitch * 0.5,
-      -boat.steer * T.headSteerLook + taunt * T.tauntHeadYaw * this.tauntSide,
+      POSE.headTiltUp - air * T.airHeadUp - pitch * 0.5 - tuckAngle * 0.72,
+      -boat.steer * T.headSteerLook + taunt * T.tauntHeadYaw * this.tauntSide + idleGlance,
       -lean * T.headCounter - secR * 0.4,
     );
 
-    // Legs: inside knee flares with lean (lean < 0 = turning left = left inside),
-    // crouch flexes both knees, airborne extends them a touch.
+    // Legs & boots: inside knee flares out cleanly, knees absorb landing/heave, ankles stay planted.
     const flareL = Math.max(0, -lean) / T.leanMax * T.kneeFlare;
     const flareR = Math.max(0, lean) / T.leanMax * T.kneeFlare;
-    j.hipL.rotation.set(crouch * T.landHip + air * 0.1 + flight * T.flightKnee * 0.65, 0, flareL);
-    j.hipR.rotation.set(crouch * T.landHip + air * 0.1 + flight * T.flightKnee * 0.65, 0, -flareR);
-    j.kneeL.rotation.set(-crouch * T.landKnee - air * T.airLegExtend - flight * T.flightKnee, 0, 0);
-    j.kneeR.rotation.set(-crouch * T.landKnee - air * T.airLegExtend - flight * T.flightKnee, 0, 0);
+    const kneeSuspend = clamp(-heaveDrop * 4.5, -0.1, 0.16);
+    const hipFlex = crouch * T.landHip + air * 0.1 + flight * T.flightKnee * 0.65 + kneeSuspend * 0.5;
+    const kneeFlex = -crouch * T.landKnee - air * T.airLegExtend - flight * T.flightKnee - kneeSuspend;
+    j.hipL.rotation.set(hipFlex, 0, flareL);
+    j.hipR.rotation.set(hipFlex, 0, -flareR);
+    j.kneeL.rotation.set(kneeFlex, 0, 0);
+    j.kneeR.rotation.set(kneeFlex, 0, 0);
+    j.footL.rotation.set(-kneeFlex * 0.32, 0, 0);
+    j.footR.rotation.set(-kneeFlex * 0.32, 0, 0);
 
     // Both gloves stay on the grips for the whole run, including the finish.
     // Solve against the boat-fixed grips after the torso has moved: the pole

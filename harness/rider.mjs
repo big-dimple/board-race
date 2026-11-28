@@ -65,19 +65,20 @@ try {
     // The scenario advances 1.25s into the hero beat before returning.
     assert.equal(await page.locator('.opening-driver-echo.visible').count(), 1);
     assert.equal(await page.locator('.opening-driver-echo.visible.is-player').count(), 1);
-    await page.screenshot({ path: `${out}/${label}-opening.png`, timeout: 20000 });
+    await page.screenshot({ path: `${out}/${label}-opening.png`, timeout: 60000 });
     await page.waitForTimeout(600);
-    for (let i = 0; i < 90; i++) {
-      await page.evaluate(() => { window.__harness.advance(1 / 60); window.__harness.render(); });
-    }
+    await page.evaluate(() => {
+      for (let i = 0; i < 90; i++) window.__harness.advance(1 / 60);
+      window.__harness.render();
+    });
     // This view pays the last one-time swiftshader compile for the opening
     // beat; the stall is 13-25s of GPU backlog, not a hang, so give the
     // capture room instead of racing its variable drain time.
     await page.screenshot({ path: `${out}/${label}-three-quarter.png`, timeout: 60000 });
     for (const scene of ['race-straight', 'tail-drift-left']) {
       await page.evaluate(scene => { window.__harness.scenario(scene); window.__harness.render(); }, scene);
-      for (let i = 0; i < 60; i++) await page.evaluate(() => { window.__harness.advance(1 / 60); window.__harness.render(); });
-      await page.screenshot({ path: `${out}/${label}-${scene}.png`, timeout: 20000 });
+      await page.evaluate(() => { for (let i = 0; i < 60; i++) window.__harness.advance(1 / 60); window.__harness.render(); });
+      await page.screenshot({ path: `${out}/${label}-${scene}.png`, timeout: 60000 });
     }
     for (const id of Object.keys(expectedStyles)) {
       await page.evaluate(id => window.__harness.selectDriver(id), id);
@@ -87,7 +88,7 @@ try {
         await page.evaluate(() => window.__harness.render());
         const helmet = await page.evaluate(() => window.__harness.riderHelmetState());
         assert.ok(helmet.visible && helmet.rigid, `${id}: helmet lost mid-scene: ${JSON.stringify(helmet)}`);
-        await page.screenshot({ path: `${out}/${label}-${id}-${scene}.png`, timeout: 20000 });
+        await page.screenshot({ path: `${out}/${label}-${id}-${scene}.png`, timeout: 60000 });
       }
     }
     assert.deepEqual(errors, [], `${label}: browser errors`);

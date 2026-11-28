@@ -298,6 +298,35 @@ void main() {
  * three.js lights involved. All thresholds/strengths live in
  * `material.uniforms` for screenshot-driven tuning.
  */
+
+export interface SharedToonUniforms {
+  readonly uSunDir: { value: THREE.Vector3 };
+  readonly uSkyMid: { value: THREE.Color };
+  readonly uShadowFloor: { value: THREE.Color };
+  readonly uUpTintColor: { value: THREE.Color };
+  readonly uFogColor: { value: THREE.Color };
+  readonly uNightBlend: { value: number };
+  readonly uPlayerWetness: { value: number };
+  readonly uTime: { value: number };
+  readonly uCauTex: THREE.IUniform<THREE.Texture>;
+  readonly uHasCau: { value: number };
+}
+
+export function getSharedToonUniforms(): SharedToonUniforms {
+  return {
+    uSunDir: { value: sharedSunDir },
+    uSkyMid: { value: sharedSkyMid },
+    uShadowFloor: { value: sharedShadowFloor },
+    uUpTintColor: { value: sharedUpTintColor },
+    uFogColor: { value: sharedFogColor },
+    uNightBlend: sharedNightBlend,
+    uPlayerWetness: sharedWetness,
+    uTime: sharedTime,
+    uCauTex: sharedCauTex,
+    uHasCau: sharedHasCau,
+  };
+}
+
 export function createToonMaterial(opts: ToonOptions): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     name: 'CelToon',
