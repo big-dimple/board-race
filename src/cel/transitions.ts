@@ -37,12 +37,12 @@ export interface TransitionStartOptions {
 
 export const TRANSITION_DURATIONS: Record<TransitionKind, number> = {
   fold: 1.95,
-  tear: 1.75,
+  tear: 2.25,
   slam: 1.35,
   flaps: 1.55,
   line: 1.35,
   'portal-in': 1.05,
-  'portal-out': 1.05,
+  'portal-out': 1.45,
   wash: 1.45,
   daybreak: 1.85,
   fade: 0.45,

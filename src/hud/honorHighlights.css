@@ -58,10 +58,10 @@ body:not(.harness-mode) .honor-review.on { animation: honor-review-in .36s ease-
   100% { transform: scale(1) rotate(0deg); opacity: 1; }
 }
 .honor-review-kicker { color: #55e7ff; font: 900 12px/1.2 system-ui, sans-serif; letter-spacing: .12em; text-shadow: 0 0 10px rgba(85, 231, 255, 0.6); }
-.honor-review-title { margin: 2px 0 0; color: #fff3ae; font: 900 clamp(32px, 4.8vw, 64px)/.95 system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-style: normal !important; text-shadow: 4px 4px 0 #14122b, 0 0 24px rgba(255, 207, 74, 0.6); }
+.honor-review-title { margin: 2px 0 0; color: #fff3ae; font: 900 clamp(32px, 4.8vw, 64px)/.95 system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-style: normal !important; text-shadow: 0 8px 26px rgba(2, 8, 24, .78), 0 0 24px rgba(255, 207, 74, .56); }
 .honor-review-result { margin-top: 6px; color: rgba(244, 254, 255, .82); font: 800 15px/1.3 system-ui, sans-serif; }
 .honor-review-standings { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
-.honor-review-standing { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 9px; min-width: 0; padding: 10px 11px 9px; border-top: 2px solid rgba(244, 254, 255, .18); background: rgba(8, 13, 42, .55); }
+.honor-review-standing { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 9px; min-width: 0; padding: 10px 11px 9px; border-top: 2px solid rgba(244, 254, 255, .18); border-radius: 8px; background: rgba(8, 13, 42, .55); }
 .honor-review-standing[data-human="true"] { border-top-color: #55e7ff; background: rgba(26, 57, 77, .72); }
 .honor-review-standing-place { grid-row: 1 / span 2; color: #fff3ae; font: 900 26px/1 system-ui, sans-serif; }
 .honor-review-standing-name { overflow: hidden; color: #f4feff; font: 900 16px/1.1 system-ui, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
@@ -76,11 +76,11 @@ body:not(.harness-mode) .honor-review.on { animation: honor-review-in .36s ease-
   border: 1px solid rgba(255, 207, 74, .58);
   border-left: 8px solid #ffcf4a;
   background: rgba(16, 23, 58, .72);
-  box-shadow: 0 14px 35px rgba(0, 0, 0, .32), inset 0 0 30px rgba(0, 0, 0, .4);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .12), inset 0 0 30px rgba(0, 0, 0, .35);
   transform: translateY(12px);
   opacity: 0;
   backdrop-filter: blur(16px);
-  border-radius: 8px;
+  border-radius: 12px;
 }
 .honor-review-spotlight[data-rarity="legendary"] {
   border-color: rgba(255, 0, 85, .7);
@@ -108,7 +108,7 @@ body:not(.harness-mode) .honor-review.on { animation: honor-review-in .36s ease-
 }
 .honor-review.spotlight .honor-review-spotlight { animation: honor-spotlight-in .5s .12s cubic-bezier(.2, .9, .2, 1.15) both; }
 .honor-review-spotlight-media { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.honor-review-spotlight-portrait { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; object-position: 50% 20%; border: 2px solid #ffcf4a; background: #1e1b3a; box-shadow: 4px 4px 0 #14122b; border-radius: 6px; }
+.honor-review-spotlight-portrait { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; object-position: 50% 20%; border: 2px solid #ffcf4a; background: #1e1b3a; box-shadow: 0 10px 24px rgba(2, 8, 24, .64); border-radius: 10px; }
 .honor-review-spotlight-badge { display: inline-block; padding: 4px 10px; font: 900 12px/1 system-ui, sans-serif; letter-spacing: .05em; border-radius: 4px; white-space: nowrap; }
 .honor-review-spotlight[data-rarity="legendary"] .honor-review-spotlight-badge { background: linear-gradient(90deg, #ff0055, #ffb800); color: #fff; text-shadow: 0 1px 2px #000; box-shadow: 0 0 12px rgba(255, 0, 85, .6); }
 .honor-review-spotlight[data-rarity="epic"] .honor-review-spotlight-badge { background: linear-gradient(90deg, #9333ea, #00f0ff); color: #fff; text-shadow: 0 1px 2px #000; box-shadow: 0 0 12px rgba(147, 51, 234, .6); }
@@ -125,16 +125,16 @@ body:not(.harness-mode) .honor-review.on { animation: honor-review-in .36s ease-
 .honor-review.settled .honor-review-cards { pointer-events: auto; }
 .honor-review.cards .honor-review-cards,
 .honor-review.settled .honor-review-cards { animation: honor-cards-in .46s ease-out both; }
-.honor-review-card { --card-color: #55e7ff; position: relative; display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; min-width: 0; min-height: 170px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--card-color) 62%, transparent); border-left: 6px solid var(--card-color); color: #f4feff; background: rgba(8, 13, 42, .88); text-align: left; cursor: pointer; border-radius: 6px; backdrop-filter: blur(12px); transition: transform .16s ease, background .16s ease, box-shadow .16s ease, border-color .16s ease; }
+.honor-review-card { --card-color: #55e7ff; position: relative; display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; min-width: 0; min-height: 170px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--card-color) 62%, transparent); border-left: 6px solid var(--card-color); color: #f4feff; background: rgba(8, 13, 42, .88); text-align: left; cursor: pointer; border-radius: 12px; backdrop-filter: blur(12px); transition: transform .16s ease, background .16s ease, box-shadow .16s ease, border-color .16s ease; }
 .honor-review-card[data-rarity="legendary"] { border-color: rgba(255, 0, 85, .65); border-left-color: #ff0055; background: linear-gradient(145deg, rgba(38, 10, 32, .92), rgba(12, 6, 22, .96)); }
 .honor-review-card[data-rarity="epic"] { border-color: rgba(168, 85, 247, .65); border-left-color: #a855f7; background: linear-gradient(145deg, rgba(28, 12, 48, .92), rgba(8, 8, 28, .96)); }
 .honor-review-card[data-rarity="gold"] { border-color: rgba(245, 158, 11, .65); border-left-color: #f59e0b; background: linear-gradient(145deg, rgba(30, 20, 10, .92), rgba(10, 8, 20, .96)); }
 .honor-review-card:hover,
-.honor-review-card.selected { transform: translateY(-6px); background: rgba(22, 41, 75, .94); box-shadow: 0 11px 0 rgba(12, 12, 37, .46), 0 0 24px color-mix(in srgb, var(--card-color) 38%, transparent); }
+.honor-review-card.selected { transform: translateY(-6px); background: rgba(22, 41, 75, .94); box-shadow: 0 14px 32px rgba(2, 8, 24, .58), 0 0 26px color-mix(in srgb, var(--card-color) 38%, transparent), inset 0 1px 0 rgba(255, 255, 255, .16); }
 .honor-review-card[data-rarity="legendary"]:hover,
-.honor-review-card[data-rarity="legendary"].selected { box-shadow: 0 11px 0 rgba(12, 12, 37, .46), 0 0 30px rgba(255, 0, 85, .45); }
+.honor-review-card[data-rarity="legendary"].selected { box-shadow: 0 14px 32px rgba(2, 8, 24, .58), 0 0 30px rgba(255, 0, 85, .45); }
 .honor-review-card[data-rarity="epic"]:hover,
-.honor-review-card[data-rarity="epic"].selected { box-shadow: 0 11px 0 rgba(12, 12, 37, .46), 0 0 28px rgba(168, 85, 247, .4); }
+.honor-review-card[data-rarity="epic"].selected { box-shadow: 0 14px 32px rgba(2, 8, 24, .58), 0 0 28px rgba(168, 85, 247, .4); }
 .honor-review-card:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 .honor-review-card-media { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .honor-review-card-portrait { width: 52px; height: 52px; object-fit: cover; object-position: 50% 20%; border: 1px solid var(--card-color); background: #1e1b3a; border-radius: 4px; }
@@ -151,12 +151,12 @@ body:not(.harness-mode) .honor-review.on { animation: honor-review-in .36s ease-
 .honor-review-foot { display: grid; grid-template-columns: 1fr auto auto auto auto; align-items: center; gap: 10px; min-height: 44px; }
 .honor-review-score { color: #fff3ae; font: 900 14px/1.2 system-ui, sans-serif; }
 .honor-review-hint { color: rgba(244, 254, 255, .64); font-size: 12px; font-weight: 700; }
-.honor-review-foot button { min-height: 50px; padding: 9px 17px; border: 1px solid rgba(85, 231, 255, .6); color: #55e7ff; background: rgba(8, 13, 42, .88); font: 900 14px/1 system-ui, sans-serif; cursor: pointer; border-radius: 4px; }
+.honor-review-foot button { min-height: 50px; padding: 9px 17px; border: 1px solid rgba(85, 231, 255, .6); color: #55e7ff; background: rgba(8, 13, 42, .88); font: 900 14px/1 system-ui, sans-serif; cursor: pointer; border-radius: 10px; }
 .honor-review-foot button:hover:not(:disabled) { color: #14122b; background: #55e7ff; }
 .honor-review-foot button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 .honor-review-foot button:disabled { opacity: .38; cursor: default; }
 .honor-review-foot button[hidden] { display: none; }
-.honor-review-continue { border-color: #55e7ff !important; color: #fff !important; background: #16758a !important; box-shadow: 3px 3px 0 rgba(0, 0, 0, .3); }
+.honor-review-continue { border-color: #55e7ff !important; color: #fff !important; background: #16758a !important; box-shadow: 0 10px 24px rgba(2, 8, 24, .46), 0 0 18px rgba(85, 231, 255, .24); }
 .honor-review-continue:hover:not(:disabled) { color: #14122b !important; background: #8df2ff !important; }
 .honor-review-retry { border-color: #ffcf4a !important; color: #fff3ae !important; }
 /* The spotlight is a separate beat. Once cards begin, release its grid row

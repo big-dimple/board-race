@@ -90,11 +90,11 @@ export const SURFACE_ROUTE_FAIL_DISTANCE_M = 42;
 // corridor span before splashdown. Keep in sync with boat TUNING
 // (flightSpool 0.12 + flightAscend 0.52 + cruise 5.10 + flightDescend 0.78).
 const FLIGHT_ENVELOPE_TOTAL_S = 6.52;
-const FINAL_PORTAL_HALF_WIDTH_M = 7.15;
-const FINAL_PORTAL_AIR_HALF_WIDTH_M = 12.0;
+const FINAL_PORTAL_HALF_WIDTH_M = 15.0;
+const FINAL_PORTAL_AIR_HALF_WIDTH_M = 16.5;
 const FINAL_PORTAL_MAX_STEP_M = 4;
 /** A continuous boat may settle a missed crossing only within this past-plane window. */
-const FINAL_PORTAL_MISSED_MAX_M = 6;
+const FINAL_PORTAL_MISSED_MAX_M = 14;
 
 // ---------------------------------------------------- arc-length table ----
 

@@ -44,6 +44,12 @@ interface AmbientParticle {
   hueIdx: number;
 }
 
+interface PendingFlip {
+  fromSrc: string;
+  fromTransform: string;
+  direction: -1 | 1;
+}
+
 const PAGES: readonly ExpansionPage[] = [
   {
     name: '沙漠：圣甲虫',
@@ -121,13 +127,17 @@ const BIOME_PALETTES: Record<BiomeAtmosphere, readonly string[]> = {
 };
 
 const PARTICLE_COUNT = 40;
+const PAGE_PEEL_MS = 1050;
 
 export class ExpansionGallery {
   private readonly root: HTMLDivElement;
   private readonly stage: HTMLDivElement;
   private readonly image: HTMLImageElement;
+  private readonly outgoingImage: HTMLImageElement;
+  private readonly seam: HTMLDivElement;
   private readonly particleCanvas: HTMLCanvasElement;
   private readonly particleCtx: CanvasRenderingContext2D | null;
+  private readonly copyWrap: HTMLDivElement;
   private readonly kicker: HTMLDivElement;
   private readonly name: HTMLDivElement;
   private readonly tag: HTMLDivElement;
@@ -150,6 +160,9 @@ export class ExpansionGallery {
   private imageRequest = 0;
   private loading = false;
   private loadFailed = false;
+  private loaderRevealTimer = 0;
+  private pendingFlip: PendingFlip | null = null;
+  private flipAnimations: Animation[] = [];
 
   private tiltTargetX = 0;
   private tiltTargetY = 0;
@@ -181,14 +194,18 @@ export class ExpansionGallery {
     root.innerHTML = `
       <div class="expansion-gallery-stage">
         <img class="expansion-gallery-image" alt="" draggable="false" decoding="async">
+        <img class="expansion-gallery-outgoing" alt="" draggable="false" aria-hidden="true">
+        <div class="expansion-gallery-seam" aria-hidden="true"></div>
         <canvas class="expansion-gallery-particles" aria-hidden="true"></canvas>
         <div class="expansion-gallery-shade"></div>
         <div class="expansion-gallery-copy" aria-live="polite" aria-atomic="true">
-          <div class="expansion-gallery-kicker">资料片档案 · 概念预告</div>
+          <div class="expansion-gallery-meta-row">
+            <div class="expansion-gallery-kicker">资料片档案 · 概念预告</div>
+            <div class="expansion-gallery-count"></div>
+          </div>
           <div class="expansion-gallery-tag"></div>
           <div class="expansion-gallery-name"></div>
           <div class="expansion-gallery-desc"></div>
-          <div class="expansion-gallery-count"></div>
         </div>
         <div class="expansion-gallery-loader" role="status" aria-live="polite" aria-atomic="true">
           <i aria-hidden="true"></i>
@@ -205,8 +222,11 @@ export class ExpansionGallery {
     this.root = root;
     this.stage = root.querySelector('.expansion-gallery-stage')!;
     this.image = root.querySelector('.expansion-gallery-image')!;
+    this.outgoingImage = root.querySelector('.expansion-gallery-outgoing')!;
+    this.seam = root.querySelector('.expansion-gallery-seam')!;
     this.particleCanvas = root.querySelector('.expansion-gallery-particles')!;
     this.particleCtx = this.particleCanvas.getContext('2d');
+    this.copyWrap = root.querySelector('.expansion-gallery-copy')!;
     this.kicker = root.querySelector('.expansion-gallery-kicker')!;
     this.name = root.querySelector('.expansion-gallery-name')!;
     this.tag = root.querySelector('.expansion-gallery-tag')!;
@@ -304,6 +324,7 @@ export class ExpansionGallery {
   }
 
   show(index = 0): void {
+    this.cancelFlipTransition();
     this.open = true;
     this.root.classList.add('on');
     this.tiltX = 0;
@@ -319,6 +340,7 @@ export class ExpansionGallery {
 
   hide(): void {
     if (!this.open) return;
+    this.cancelFlipTransition();
     this.stopAtmosphereLoop();
     this.clearSwipe();
     this.cancelImageLoad();
@@ -346,6 +368,22 @@ export class ExpansionGallery {
   private setIndex(index: number, isInitialOpen = false): void {
     const prevIndex = this.index;
     const nextIndex = Math.max(0, Math.min(PAGES.length - 1, index));
+    const currentSrc = this.image.currentSrc || this.image.getAttribute('src') || '';
+    const hadReadyPoster =
+      !isInitialOpen &&
+      nextIndex !== prevIndex &&
+      this.image.classList.contains('ready') &&
+      currentSrc.length > 0;
+
+    this.cancelFlipTransition();
+    this.pendingFlip = hadReadyPoster
+      ? {
+          fromSrc: currentSrc,
+          fromTransform: this.image.style.transform || 'perspective(1200px) scale(1.045)',
+          direction: nextIndex > prevIndex ? 1 : -1,
+        }
+      : null;
+
     this.index = nextIndex;
     const page = PAGES[nextIndex];
     this.root.style.setProperty('--biome-accent', page.accent);
@@ -363,17 +401,108 @@ export class ExpansionGallery {
     });
     this.seedBiomeParticles(page.biome);
     if (!isInitialOpen && nextIndex !== prevIndex) {
-      if (!this.reducedMotion) {
-        this.stage.style.setProperty('--flip-dir', nextIndex > prevIndex ? '1' : '-1');
-        this.stage.classList.remove('page-flipping');
-        void this.stage.offsetWidth;
-        this.stage.classList.add('page-flipping');
-      }
       this.hooks?.onPageFlip?.(prevIndex, nextIndex);
     }
     this.onSeen(nextIndex);
     trackGameEvent('expansion_page_view', { page: nextIndex, expansion: page.tag });
     this.loadImage();
+  }
+
+  private cancelFlipTransition(): void {
+    this.pendingFlip = null;
+    for (const anim of this.flipAnimations) anim.cancel();
+    this.flipAnimations = [];
+    this.stage.classList.remove('page-flipping');
+    this.outgoingImage.classList.remove('active');
+    this.outgoingImage.style.clipPath = '';
+    this.outgoingImage.style.transform = '';
+    this.outgoingImage.style.filter = '';
+    this.outgoingImage.removeAttribute('src');
+    this.seam.classList.remove('active');
+    this.seam.style.left = '';
+    this.seam.style.opacity = '';
+    this.seam.style.transform = '';
+    this.image.style.filter = '';
+  }
+
+  private playPagePeelTransition(flip: PendingFlip): void {
+    const dir = flip.direction;
+    this.outgoingImage.src = flip.fromSrc;
+    this.outgoingImage.style.transform = flip.fromTransform;
+    this.outgoingImage.classList.add('active');
+    this.seam.classList.add('active');
+    this.stage.classList.add('page-flipping');
+
+    const startClip = dir > 0
+      ? 'polygon(0% 0%, 120% 0%, 120% 100%, 0% 100%)'
+      : 'polygon(-20% 0%, 100% 0%, 100% 100%, -20% 100%)';
+    const endClip = dir > 0
+      ? 'polygon(0% 0%, 0% 0%, -20% 100%, 0% 100%)'
+      : 'polygon(120% 0%, 100% 0%, 100% 100%, 100% 100%)';
+    const driftX = dir > 0 ? '-2.8%' : '2.8%';
+    const easing = 'cubic-bezier(0.30, 0.04, 0.16, 1)';
+
+    const outAnim = this.outgoingImage.animate([
+      {
+        clipPath: startClip,
+        transform: flip.fromTransform,
+        filter: 'brightness(1) saturate(1)',
+      },
+      {
+        clipPath: endClip,
+        transform: `perspective(1200px) translate3d(${driftX}, 0, 0) scale(1.072)`,
+        filter: 'brightness(0.80) saturate(1.08)',
+      },
+    ], {
+      duration: PAGE_PEEL_MS,
+      easing,
+      fill: 'forwards',
+    });
+
+    const seamStart = dir > 0 ? '112%' : '-12%';
+    const seamEnd = dir > 0 ? '-12%' : '112%';
+    const seamAngle = dir > 0 ? '-9deg' : '9deg';
+    const seamAnim = this.seam.animate([
+      { left: seamStart, opacity: 0, transform: `translateX(-50%) rotate(${seamAngle})` },
+      { left: seamStart, opacity: 0.96, transform: `translateX(-50%) rotate(${seamAngle})`, offset: 0.12 },
+      { left: seamEnd, opacity: 0.92, transform: `translateX(-50%) rotate(${seamAngle})`, offset: 0.88 },
+      { left: seamEnd, opacity: 0, transform: `translateX(-50%) rotate(${seamAngle})` },
+    ], {
+      duration: PAGE_PEEL_MS,
+      easing,
+      fill: 'forwards',
+    });
+
+    const targetTransform = `perspective(1200px) rotateX(${this.tiltX.toFixed(2)}deg) rotateY(${this.tiltY.toFixed(2)}deg) scale(1.045)`;
+    const inAnim = this.image.animate([
+      {
+        transform: 'perspective(1200px) scale(1.092)',
+        filter: 'brightness(0.84) saturate(1.06)',
+      },
+      {
+        transform: targetTransform,
+        filter: 'brightness(1) saturate(1)',
+      },
+    ], {
+      duration: PAGE_PEEL_MS,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    });
+
+    const copyAnim = this.copyWrap.animate([
+      { opacity: 0.18, transform: `translate3d(${dir * 16}px, 8px, 0)` },
+      { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+    ], {
+      duration: 640,
+      delay: 180,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      fill: 'backwards',
+    });
+
+    this.flipAnimations = [outAnim, seamAnim, inAnim, copyAnim];
+    outAnim.onfinish = () => {
+      if (!this.flipAnimations.includes(outAnim)) return;
+      this.cancelFlipTransition();
+    };
   }
 
   private updateTiltTarget(clientX: number, clientY: number): void {
@@ -541,27 +670,61 @@ export class ExpansionGallery {
   private loadImage(): void {
     const request = ++this.imageRequest;
     const page = PAGES[this.index];
+    const flip = this.pendingFlip;
+    if (this.loaderRevealTimer) {
+      window.clearTimeout(this.loaderRevealTimer);
+      this.loaderRevealTimer = 0;
+    }
     this.loading = true;
     this.loadFailed = false;
-    this.root.classList.add('loading');
     this.root.classList.remove('load-error');
     this.root.setAttribute('aria-busy', 'true');
-    this.image.classList.remove('ready');
     this.loaderTitle.textContent = '正在载入资料片';
     this.loaderDetail.textContent = `${String(this.index + 1).padStart(2, '0')} / 07`;
     this.retryButton.hidden = true;
+    if (flip) {
+      this.outgoingImage.src = flip.fromSrc;
+      this.outgoingImage.style.transform = flip.fromTransform;
+      this.outgoingImage.classList.add('active');
+      this.root.classList.remove('loading');
+      this.loaderRevealTimer = window.setTimeout(() => {
+        if (request === this.imageRequest && this.loading) this.root.classList.add('loading');
+      }, 140);
+    } else {
+      this.root.classList.add('loading');
+      this.image.classList.remove('ready');
+    }
     this.updateNavigation();
 
     const complete = (): void => {
       if (request !== this.imageRequest || !this.loading) return;
+      if (this.loaderRevealTimer) {
+        window.clearTimeout(this.loaderRevealTimer);
+        this.loaderRevealTimer = 0;
+      }
       this.loading = false;
       this.root.classList.remove('loading');
       this.root.removeAttribute('aria-busy');
       this.image.classList.add('ready');
       this.updateNavigation();
+      const activeFlip = this.pendingFlip;
+      this.pendingFlip = null;
+      if (activeFlip) {
+        const harnessMode = typeof document !== 'undefined' && document.body.classList.contains('harness-mode');
+        if (!this.reducedMotion && !harnessMode) {
+          this.playPagePeelTransition(activeFlip);
+        } else {
+          this.cancelFlipTransition();
+        }
+      }
     };
     const fail = (): void => {
       if (request !== this.imageRequest || !this.loading) return;
+      if (this.loaderRevealTimer) {
+        window.clearTimeout(this.loaderRevealTimer);
+        this.loaderRevealTimer = 0;
+      }
+      this.cancelFlipTransition();
       this.loading = false;
       this.loadFailed = true;
       this.root.classList.remove('loading');
@@ -585,6 +748,11 @@ export class ExpansionGallery {
   }
 
   private cancelImageLoad(): void {
+    if (this.loaderRevealTimer) {
+      window.clearTimeout(this.loaderRevealTimer);
+      this.loaderRevealTimer = 0;
+    }
+    this.pendingFlip = null;
     this.imageRequest++;
     this.loading = false;
     this.loadFailed = false;

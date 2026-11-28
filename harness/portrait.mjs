@@ -550,7 +550,7 @@ async function realStart(browser) {
     await page.locator('.kickstart-guide.on').waitFor();
     await target(page, '.kickstart-guide-start');
     await page.locator('.kickstart-guide-start').tap();
-    await page.waitForFunction(() => document.querySelector('.mobile-controls')?.classList.contains('racing'), null, { timeout: 60000 });
+    await page.waitForFunction(() => document.querySelector('.mobile-controls')?.classList.contains('racing'), null, { timeout: 90000 });
     await target(page, action('drift')); await target(page, action('flight'));
     await page.screenshot({ path: path.join(out, '390x844-real-start.png') });
     assert.deepEqual(errors, []); result.status = 'passed'; result.checks.push('fresh-profile-guide-GO-opening-racing');

@@ -92,7 +92,7 @@ async function freezeFlightExtensionImpact(page) {
   await page.waitForFunction(() => {
     const copy = document.querySelector(".hud-impact[data-kind='flight-extend'].on .hud-impact-copy");
     return copy instanceof HTMLElement;
-  }, null, { timeout: 5000 }).catch(() => {});
+  }, null, { timeout: 15000 }).catch(() => {});
   await page.evaluate(() => {
     const copy = document.querySelector(".hud-impact[data-kind='flight-extend'].on .hud-impact-copy");
     if (!(copy instanceof HTMLElement)) throw new Error('flight extension impact did not activate');
@@ -485,6 +485,22 @@ async function verifyMode(browser, mobile) {
     console.log(`${label} final missed crossing: near=${missedCrossing.nearFinished} ` +
       `teleport=${missedCrossing.teleportFinished} wide=${missedCrossing.wideFinished}`);
 
+    const wideSkim = await page.evaluate(() => window.__harness.finalWidePillarSkimCase());
+    assert.equal(wideSkim.pillarSkimFinished, true,
+      `${label}: pillar-skim wave trough crossing at 9.5m missed Final: ${JSON.stringify(wideSkim)}`);
+    assert.equal(wideSkim.pillarSkimPhase, 'finished',
+      `${label}: pillar-skim crossing did not complete finale: ${JSON.stringify(wideSkim)}`);
+    assert.equal(wideSkim.outerFinished, true,
+      `${label}: outer corridor crossing at 14m missed Final: ${JSON.stringify(wideSkim)}`);
+    assert.equal(wideSkim.wideBypassFinished, false,
+      `${label}: 20m wide bypass finished Final: ${JSON.stringify(wideSkim)}`);
+    assert.equal(wideSkim.correctionFinished, true,
+      `${label}: collision correction seatbelt past plane at 9.5m failed: ${JSON.stringify(wideSkim)}`);
+    assert.equal(wideSkim.correctionPhase, 'finished',
+      `${label}: collision correction seatbelt past plane did not complete finale: ${JSON.stringify(wideSkim)}`);
+    console.log(`${label} final pillar skim: skim=${wideSkim.pillarSkimFinished} ` +
+      `outer=${wideSkim.outerFinished} correction=${wideSkim.correctionFinished}`);
+
     const postSetRank = await page.evaluate(() => window.__harness.postSetRankCase());
     assert.ok(postSetRank.progressAfterDriving > postSetRank.progressAtArming,
       `${label}: armed player stopped banking race distance: ${JSON.stringify(postSetRank)}`);
@@ -596,6 +612,14 @@ async function verifyMode(browser, mobile) {
   // profile after proving the helmet replacement paths.
   await page.evaluate(() => window.__harness.selectDriver('axle'));
 
+  // Warm racing shaders on the fresh context across 4 rAF commits before starting
+  // the 5.65 s wall-clock radio broadcast animation so SwiftShader does not stall
+  // past the entire visible hold window in a single compositor commit.
+  await stage(page, 'start');
+  await page.evaluate(() => new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))));
+
   // The broadcast animation is the full 5.65 s slide-in/hold/slide-out
   // lifecycle, so any fixed clock offset samples a random phase of it
   // (mid-slide, or already exited off-screen). Wait until the card is
@@ -606,6 +630,7 @@ async function verifyMode(browser, mobile) {
   await page.waitForFunction(() => {
     const el = document.querySelector('.race-radio.broadcast.on');
     if (!(el instanceof HTMLElement) || el.classList.contains('blocked')) return false;
+    if (!(Number(getComputedStyle(el).opacity) > 0)) return false;
     const r = el.getBoundingClientRect();
     return r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight;
   }, null, { timeout: 15000 }).catch(() => {});

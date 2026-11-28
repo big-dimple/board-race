@@ -134,6 +134,8 @@ export class CameraRig {
   private impactDip = 0;
   private collisionSide = 0;
   private collisionRoll = 0;
+  private orbitYawImpulse = 0;
+  private orbitYawVel = 0;
   private shakeAmp = 0;
   private noiseT = 0;
   private heaveAnchor = 0; // slow-filtered boat Y — wave heave reference
@@ -365,6 +367,13 @@ export class CameraRig {
   }
 
   /** Short positive FOV pop + tiny pull-back on a coin pickup; grows with streak. */
+  /** Gentle orbital nudge when switching drivers on the live ocean stage. */
+  driverSwitchKick(direction: -1 | 1): void {
+    if (this.reducedMotion) return;
+    this.orbitYawVel = clamp(this.orbitYawVel + direction * 0.42, -0.85, 0.85);
+    this.impactFov = Math.max(this.impactFov, 1.6);
+  }
+
   coinPickupKick(streak = 0): void {
     if (this.reducedMotion) return;
     const step = Math.min(streak, 6);
@@ -474,6 +483,9 @@ export class CameraRig {
     this.impactDip *= Math.exp(-8 * dt);
     this.collisionSide *= Math.exp(-10 * dt);
     this.collisionRoll *= Math.exp(-12 * dt);
+    this.orbitYawImpulse = clamp(this.orbitYawImpulse + this.orbitYawVel * dt, -0.35, 0.35);
+    this.orbitYawVel *= Math.exp(-5.8 * dt);
+    this.orbitYawImpulse *= Math.exp(-3.2 * dt);
 
     // ---- splash dive & wet-visor decay ----
     let diveEnv = 0;
@@ -775,7 +787,7 @@ export class CameraRig {
       const omega = isOrbit ? ORBIT_OMEGA : isDefeat ? -RESULTS_OMEGA * 0.72 : RESULTS_OMEGA;
       const radius = isOrbit ? ORBIT_RADIUS : isDefeat ? 6.4 : RESULTS_RADIUS;
       const height = isOrbit ? ORBIT_HEIGHT : isDefeat ? 1.35 : RESULTS_HEIGHT;
-      const a = t * omega + 0.8;
+      const a = t * omega + 0.8 + (isOrbit ? this.orbitYawImpulse : 0);
       const bob = isOrbit ? Math.sin(t * 0.8) * ORBIT_BOB : 0;
       target.set(bx + Math.cos(a) * radius, by + height + bob, bz + Math.sin(a) * radius);
       rollTarget = isOrbit ? 0 : isDefeat ? -0.22 : RESULTS_DUTCH;

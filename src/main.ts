@@ -447,6 +447,10 @@ const driverSelect = new DriverSelect(
     audio.resume();
     audio.startReadyMusic();
     audio.driverSelected(index, direction);
+    if (!HARNESS) {
+      cameraRig.driverSwitchKick(direction);
+      pipeline.pulse('ready', 0.42);
+    }
     applySelectedDriver(profile.id);
   },
   requestFreshStart,
@@ -824,9 +828,9 @@ const race = new Race(course, boats, {
             'speed_burst',
             185,
             race.raceTime,
-            '🏎️ 绝地反超 · 闪电撕裂超车',
+            '绝地反超 · 闪电撕裂超车',
             '极限外线切内线 · 连超对手',
-            '🔥 锋芒毕露',
+            '锋芒毕露',
             '[ SSS · 弯道狂魔 ]',
           );
         }
@@ -2775,7 +2779,7 @@ function step(dt: number, _t: number, present: boolean): void {
     localInput.endFrame();
     return;
   }
-  const frozenDesktopReady = race.phase === 'ready' && DESKTOP_DRIVER_STAGE.matches && !openingShowcase.active;
+  const frozenDesktopReady = HARNESS && race.phase === 'ready' && DESKTOP_DRIVER_STAGE.matches && !openingShowcase.active;
   if (!frozenDesktopReady) presentationTime += dt;
   // Consume retry edges in every phase. Otherwise a key pressed during the
   // race remains queued and can erase the defeat screen on the failure frame.
@@ -2950,7 +2954,7 @@ function step(dt: number, _t: number, present: boolean): void {
     driverSelect.setCoachStatus(drivingCoach.progress.status);
     if (!frozenDesktopReady) updateRaceCamera(dt, presentationTime, primaryBoat());
     applyHarnessCameraOverride();
-    const readySceneTime = openingShowcase.active ? presentationTime : worldTime;
+    const readySceneTime = openingShowcase.active || !HARNESS ? presentationTime : worldTime;
     syncWaterAndAtmosphere(dt, readySceneTime, boats[0], stage.camera.position);
     ocean.update(readySceneTime, stage.camera.position);
     sky.update(readySceneTime, stage.camera.position);
@@ -3198,9 +3202,9 @@ function step(dt: number, _t: number, present: boolean): void {
               'flight',
               220,
               race.raceTime,
-              '🚀 穿云破空 · 极速翱翔',
+              '穿云破空 · 极速翱翔',
               '天际光门 · 零误差穿透',
-              '👑 绝顶破空',
+              '绝顶破空',
               '[ SSS · 极速传说 ]',
             );
           }
@@ -3216,6 +3220,19 @@ function step(dt: number, _t: number, present: boolean): void {
           maxCorridorDangerThisFlight[i] = 0;
           airBrakedThisFlight[i] = false;
         }
+      }
+    }
+  }
+  let armedFinalThisStep = false;
+  let armedFinalFlights = 0;
+  if (racing && !harnessEndlessMode && race.phase === 'racing') {
+    for (const passedId of playerPassedFlights) {
+      const flights = boats[passedId].state.flightsCleared;
+      if (flights > 0 && flights % course.flightRoutes.length === 0 &&
+          !(flights === 3 && race.challengeTier === 'unqualified') && race.armFinale()) {
+        course.armFinalStation();
+        armedFinalThisStep = true;
+        armedFinalFlights = flights;
       }
     }
   }
@@ -3295,15 +3312,15 @@ function step(dt: number, _t: number, present: boolean): void {
           );
         } else {
           hud.showTransientNotice(
-            `🏅【猛男勋章达成】基础及格线已破！继续向 7 门全满贯冲刺！`,
+            '【猛男勋章达成】基础及格线已破！继续向 7 门全满贯冲刺！',
             '资格已记录',
             passLane,
           );
           boats[passedId].applyGoldenBoost(3.0);
         }
       }
-    } else if (!harnessEndlessMode && flights > 0 && flights % course.flightRoutes.length === 0 && race.armFinale()) {
-      course.armFinalStation();
+    } else if (armedFinalThisStep && flights === armedFinalFlights) {
+      armedFinalThisStep = false;
       // No center-screen celebration here: the radio already announces the
       // seventh flight and the medal/finale ceremony owns the celebration
       // beat once the portal is crossed.
@@ -3368,9 +3385,9 @@ function step(dt: number, _t: number, present: boolean): void {
             'apex_drift',
             195,
             race.raceTime,
-            '⚡ 弯心贴地 · 极速漂移',
+            '弯心贴地 · 极速漂移',
             '死咬弯心 · 侧舷水花炸裂',
-            '⚡ 弯心狂鲨',
+            '弯心狂鲨',
             '[ SS · 破浪狂鲨 ]',
           );
         }
@@ -4037,6 +4054,7 @@ interface Harness {
   finalEligibilityCase(): Record<string, unknown>;
   finalCorrectionCrossingCase(): Record<string, unknown>;
   finalMissedCrossingCase(): Record<string, unknown>;
+  finalWidePillarSkimCase(): Record<string, unknown>;
   postSetRankCase(): Record<string, unknown>;
   finaleHonorSequenceCase(leaveVisible?: boolean, testAutoContinue?: boolean): Record<string, unknown>;
   finaleAutoFlowCase(): Record<string, unknown>;
@@ -5132,6 +5150,84 @@ function runFinalMissedCrossingCase(): Record<string, unknown> {
       teleportPhase: teleport.phase,
       wideFinished: wide.finished,
       widePhase: wide.phase,
+    };
+  } finally {
+    resetRace();
+  }
+}
+
+/**
+ * Regression for lateral outer-pillar skim and wave-trough crossings across
+ * the Final portal: crossing on the water at 9.5m or 14.0m must reliably
+ * finish (no silent miss into Route 1), while 20.0m outside stays uncredited.
+ */
+function runFinalWidePillarSkimCase(): Record<string, unknown> {
+  const dt = 1 / 60;
+  const routeCount = Math.max(1, course.flightRoutes.length);
+  const center = course.pointAt(0, new THREE.Vector3());
+  const forward = course.tangentAt(0, new THREE.Vector3()).normalize();
+  const right = new THREE.Vector3(forward.z, 0, -forward.x).normalize();
+
+  const stageSubRun = (): void => {
+    resetRace();
+    startFreshCountdown();
+    advanceUntil(() => race.phase === 'racing', 8);
+    for (let id = 0; id < boats.length; id++) {
+      placeHarnessBoat(id, 0.5 - id * 0.01);
+      const state = boats[id].state;
+      state.flightPhase = 'surface';
+      state.airborne = false;
+      state.flightRouteState = 'idle';
+      state.flightRouteIndex = -1;
+      state.flightRouteCursor = id === 0 ? routeCount : 0;
+      state.flightsCleared = id === 0 ? routeCount : 0;
+      state.flightGateProgress = 0;
+      state.flightRouteFailReason = 'none';
+      state.flightFailure = null;
+    }
+    course.syncFlightTrackingAfterCollisions(boats);
+    race.syncCollisionCorrections();
+    race.racers[0].progress = course.length;
+    if (!race.armFinale()) throw new Error('unable to arm Final wide-pillar-skim case');
+    course.armFinalStation();
+  };
+
+  const runCross = (fromPlaneM: number, toPlaneM: number, lateralM: number, y: number): Record<string, unknown> => {
+    stageSubRun();
+    const startPt = center.clone().addScaledVector(forward, fromPlaneM).addScaledVector(right, lateralM);
+    boats[0].setCollisionTestMotion(startPt.x, startPt.z, Math.atan2(forward.x, forward.z), 0, 0);
+    boats[0].state.position.y = y;
+    course.syncFlightTrackingAfterCollisions(boats);
+    race.syncCollisionCorrections();
+    const endPt = center.clone().addScaledVector(forward, toPlaneM).addScaledVector(right, lateralM);
+    boats[0].setCollisionTestMotion(endPt.x, endPt.z, Math.atan2(forward.x, forward.z), 0, 0);
+    boats[0].state.position.y = y;
+    race.update(dt);
+    return { finished: race.racers[0].finished, phase: race.phase };
+  };
+
+  try {
+    const pillarSkim = runCross(-1.2, 1.2, 9.5, -0.35);
+    const outerCorridor = runCross(-1.2, 1.2, 14.0, 0);
+    const wideBypass = runCross(-1.2, 1.2, 20.0, 0);
+    stageSubRun();
+    const beyondPt = center.clone().addScaledVector(forward, 1.0).addScaledVector(right, 9.5);
+    boats[0].setCollisionTestMotion(beyondPt.x, beyondPt.z, Math.atan2(forward.x, forward.z), 0, 0);
+    course.syncFlightTrackingAfterCollisions(boats);
+    race.syncCollisionCorrections();
+    boats[0].applyCollisionResponse(forward.x * 0.4, forward.z * 0.4, 0, 0);
+    course.syncFlightTrackingAfterCollisions(boats);
+    race.syncCollisionCorrections();
+    const correctionFinished = race.racers[0].finished;
+    race.update(dt);
+    return {
+      pillarSkimFinished: pillarSkim.finished,
+      pillarSkimPhase: pillarSkim.phase,
+      outerFinished: outerCorridor.finished,
+      outerPhase: outerCorridor.phase,
+      wideBypassFinished: wideBypass.finished,
+      correctionFinished,
+      correctionPhase: race.phase,
     };
   } finally {
     resetRace();
@@ -6385,6 +6481,7 @@ function scenario(name: string): void {
       break;
     case "radio-technique":
       stageRadioTechniqueBroadcast();
+      loop.stop();
       break;
     case "drift-charge":
       advanceUntil(() => race.phase === "racing", 8);
@@ -7482,6 +7579,7 @@ if (HARNESS) {
     finalEligibilityCase: runFinalEligibilityCase,
     finalCorrectionCrossingCase: runFinalCorrectionCrossingCase,
     finalMissedCrossingCase: runFinalMissedCrossingCase,
+    finalWidePillarSkimCase: runFinalWidePillarSkimCase,
     postSetRankCase: runPostSetRankCase,
     finaleHonorSequenceCase: runFinaleHonorSequenceCase,
     finaleAutoFlowCase: runFinaleAutoFlowCase,

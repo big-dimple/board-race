@@ -76,3 +76,8 @@
   - **28-tap Vogel 散景 WebGL 电影字幕**：`CinemaTypography` 实例字形图集与光条，驱动开场破水标题、`3/2/1/GO!`、`MACHO MEDAL` 与 `SEVEN FLIGHTS` 全息主标题。
   - **48 kHz 拟音 + 飞行大厅混响**：`CinemaAudioBank` 合成全 9 类转场拟音 + 升空风声 + `2.2s` 立体声混响 IR，叠加慢动作回放低通调制，保持 `continuousAmbienceActive: false` 与原 `musicFilterHz`。
   - **机密图鉴档案 & 赛事转播级回放**：`ExpansionGallery` 2.5D 指针视差倾斜 + 7 生态粒子场 + 档案标牌；`HighlightVideo` 去除表情符号，升级为 `REC 4K 60FPS · HDR` 转播取景框并联动 `PostPipeline.setReplayOptics()` 景深晕影。
+
+- 2026-11-28 Phase 3 选角奢华海洋化、Final 终点站容错修复与 7 图拓展图册打磨：
+  - **Nano Banana 3D PBR 选手立绘统一**：基于原立绘通过 `image-to-image` 重绘 6 名角色（`axle` / `tide` / `sol` / `reef` / `kai` / `jinx`），统一海洋流体装甲质感、逆光海天环境光与水珠细节并彻底无水印化，保留标志配色与发型特征，摘要写入 `src/assets/drivers/LICENSES.md`。
+  - **通透光学玻璃选角大厅**：`DriverSelect` 取消死板不透明黑底，改为径向透海视窗 + 实时动态海面/巡航赛艇背景、海沫浮尘粒子画布（`driver-ocean-ambient`）、2.5D 指针视差与高光扫掠、斜切锋刃切角切换（`200ms` / `220ms`）及渐变发光能力雷达，并同步触发轻柔轨道相机冲量（`driverSwitchKick`）；桌面端 `backdrop-filter` 严格限定于 `body:not(.harness-mode)` 以兼顾软光栅 WebAudio 稳定。
+  - **7 张拓展海报无遮挡布局与缓慢对角剥离翻页**：移除阻挡海报主体的居中半透明黑框与左侧 90% 重暗角，将说明压缩至左下角（`border-left` 生态色竖条 + `rgba(0, 0, 0, 0)` 透明底衬），放慢 `tear`（`2.25s`）、`portal-out`（`1.45s`）与图册入场时序，新增 `1.05s` 双层对角裁切卷页 + 光学亮缝过渡。

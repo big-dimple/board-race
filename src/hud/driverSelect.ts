@@ -3,10 +3,25 @@ import { DRIVER_PROFILES, driverProfile } from '../game/racers';
 import { KickstartGuide, type KickstartDevice } from './kickstartGuide';
 import './driverSelect.css';
 
+interface MistMote {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+  phase: number;
+}
+
+const MOTE_COUNT = 28;
+
 export class DriverSelect {
   readonly root: HTMLDivElement;
   readonly kickstartGuide: KickstartGuide;
   private readonly mobileBackdrop: HTMLImageElement;
+  private readonly ambientCanvas: HTMLCanvasElement;
+  private readonly ambientCtx: CanvasRenderingContext2D | null;
+  private readonly portraitFrame: HTMLDivElement;
   private readonly portrait: HTMLImageElement;
   private readonly portraitIncoming: HTMLImageElement;
   private readonly identity: HTMLDivElement;
@@ -33,6 +48,7 @@ export class DriverSelect {
   private readonly fullscreenButton: HTMLButtonElement;
   private readonly cards = new Map<string, HTMLButtonElement>();
   private readonly dots = new Map<string, HTMLButtonElement>();
+  private readonly motes: MistMote[] = [];
   private selectedProfile: DriverProfile;
   private readonly parent: HTMLElement;
   private carouselPointerId: number | null = null;
@@ -49,6 +65,19 @@ export class DriverSelect {
   private transitionTimer = 0;
   private radarFrame = 0;
   private radarDisplayValues: number[];
+  private ambientFrame = 0;
+  private ambientLastTick = 0;
+  private ambientW = 0;
+  private ambientH = 0;
+  private ambientDpr = 1;
+  private tiltTargetX = 0;
+  private tiltTargetY = 0;
+  private tiltX = 0;
+  private tiltY = 0;
+  private sheenTargetX = 50;
+  private sheenTargetY = 30;
+  private sheenX = 50;
+  private sheenY = 30;
 
   constructor(
     parent: HTMLElement,
@@ -85,6 +114,23 @@ export class DriverSelect {
     this.mobileBackdrop.decoding = 'async';
     this.root.appendChild(this.mobileBackdrop);
 
+    this.ambientCanvas = document.createElement('canvas');
+    this.ambientCanvas.className = 'driver-ocean-ambient';
+    this.ambientCanvas.setAttribute('aria-hidden', 'true');
+    this.root.appendChild(this.ambientCanvas);
+    this.ambientCtx = this.ambientCanvas.getContext('2d');
+    for (let i = 0; i < MOTE_COUNT; i++) {
+      this.motes.push({
+        x: Math.random(),
+        y: Math.random(),
+        vx: 0.012 + Math.random() * 0.022,
+        vy: -0.024 - Math.random() * 0.032,
+        size: 1.2 + Math.random() * 2.4,
+        alpha: 0.16 + Math.random() * 0.34,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+
     const header = element('div', 'driver-select-header', this.root);
     element('div', 'driver-select-kicker', header, 'WORLD HYDRO LEAGUE // DRIVER CONTRACT');
     element('h1', 'driver-select-title', header, '别懵逼，选最强');
@@ -110,6 +156,7 @@ export class DriverSelect {
     this.rosterIndex.setAttribute('aria-live', 'polite');
     this.rosterIndex.setAttribute('aria-atomic', 'true');
     const portraitFrame = element('div', 'driver-portrait-frame', featured);
+    this.portraitFrame = portraitFrame;
     this.portrait = document.createElement('img');
     this.portrait.className = 'driver-portrait driver-portrait-primary';
     this.portrait.alt = '';
@@ -123,6 +170,8 @@ export class DriverSelect {
     this.portraitIncoming.decoding = 'async';
     this.portraitIncoming.setAttribute('aria-hidden', 'true');
     portraitFrame.appendChild(this.portraitIncoming);
+    const sheen = element('div', 'driver-portrait-sheen', portraitFrame);
+    sheen.setAttribute('aria-hidden', 'true');
     this.mood = element('div', 'driver-mood', portraitFrame);
 
     this.identity = element('div', 'driver-identity', featured);
@@ -205,6 +254,22 @@ export class DriverSelect {
     carousel.addEventListener('pointerup', finishSwipe);
     carousel.addEventListener('pointercancel', () => { this.carouselPointerId = null; });
 
+    this.root.addEventListener('pointermove', (event) => {
+      if (!this.root.classList.contains('on') || !this.desktopStageMedia.matches || this.reducedMotionMedia.matches || this.isHarnessMode()) return;
+      if (event.pointerType && event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
+      const rect = this.root.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nx = clamp(((event.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
+      const ny = clamp(((event.clientY - rect.top) / rect.height) * 2 - 1, -1, 1);
+      this.tiltTargetY = nx * 6.5;
+      this.tiltTargetX = -ny * 4.5;
+      this.sheenTargetX = clamp(50 + nx * 38, 8, 92);
+      this.sheenTargetY = clamp(32 + ny * 34, 8, 92);
+    });
+    this.root.addEventListener('pointerleave', () => {
+      this.resetTiltTarget();
+    });
+
     const footer = element('div', 'driver-select-footer', this.root);
     this.coachButton = element('button', 'driver-coach-button', footer);
     this.kickstartGuide = new KickstartGuide(document.body, (open) => {
@@ -269,6 +334,103 @@ export class DriverSelect {
       this.drawRadar(this.selectedProfile, this.radarDisplayValues);
     });
     this.render();
+  }
+
+  private isHarnessMode(): boolean {
+    return typeof document !== 'undefined' && document.body.classList.contains('harness-mode');
+  }
+
+  private resetTiltTarget(): void {
+    this.tiltTargetX = 0;
+    this.tiltTargetY = 0;
+    this.sheenTargetX = 50;
+    this.sheenTargetY = 30;
+  }
+
+  private startAmbientLoop(): void {
+    if (this.ambientFrame || this.reducedMotionMedia.matches || this.isHarnessMode()) return;
+    this.ambientLastTick = performance.now();
+    const tick = (now: number): void => {
+      if (!this.root.classList.contains('on')) {
+        this.ambientFrame = 0;
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.ambientLastTick) / 1000));
+      this.ambientLastTick = now;
+
+      const damp = 1 - Math.exp(-8.5 * dt);
+      this.tiltX += (this.tiltTargetX - this.tiltX) * damp;
+      this.tiltY += (this.tiltTargetY - this.tiltY) * damp;
+      this.sheenX += (this.sheenTargetX - this.sheenX) * damp;
+      this.sheenY += (this.sheenTargetY - this.sheenY) * damp;
+      if (this.desktopStageMedia.matches) {
+        this.portraitFrame.style.setProperty('--tilt-x', `${this.tiltX.toFixed(2)}deg`);
+        this.portraitFrame.style.setProperty('--tilt-y', `${this.tiltY.toFixed(2)}deg`);
+        this.portraitFrame.style.setProperty('--sheen-x', `${this.sheenX.toFixed(1)}%`);
+        this.portraitFrame.style.setProperty('--sheen-y', `${this.sheenY.toFixed(1)}%`);
+      }
+
+      this.drawAmbientMotes(dt);
+      this.ambientFrame = requestAnimationFrame(tick);
+    };
+    this.ambientFrame = requestAnimationFrame(tick);
+  }
+
+  private stopAmbientLoop(): void {
+    if (this.ambientFrame) {
+      cancelAnimationFrame(this.ambientFrame);
+      this.ambientFrame = 0;
+    }
+    this.resetTiltTarget();
+    this.tiltX = 0;
+    this.tiltY = 0;
+    this.sheenX = 50;
+    this.sheenY = 30;
+    this.portraitFrame.style.removeProperty('--tilt-x');
+    this.portraitFrame.style.removeProperty('--tilt-y');
+    this.portraitFrame.style.removeProperty('--sheen-x');
+    this.portraitFrame.style.removeProperty('--sheen-y');
+    if (this.ambientCtx && this.ambientW > 0 && this.ambientH > 0) {
+      this.ambientCtx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ambientCtx.clearRect(0, 0, this.ambientCanvas.width, this.ambientCanvas.height);
+    }
+  }
+
+  private drawAmbientMotes(dt: number): void {
+    const ctx = this.ambientCtx;
+    if (!ctx) return;
+    const rect = this.root.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+    if (w !== this.ambientW || h !== this.ambientH || dpr !== this.ambientDpr) {
+      this.ambientW = w;
+      this.ambientH = h;
+      this.ambientDpr = dpr;
+      this.ambientCanvas.width = Math.round(w * dpr);
+      this.ambientCanvas.height = Math.round(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const accent = hex(this.selectedProfile.color);
+    for (let i = 0; i < this.motes.length; i++) {
+      const m = this.motes[i];
+      m.phase += dt * 1.4;
+      m.x += (m.vx + Math.sin(m.phase) * 0.006) * dt;
+      m.y += m.vy * dt;
+      if (m.x > 1.04) m.x = -0.04;
+      if (m.y < -0.04) m.y = 1.04;
+      const px = m.x * w;
+      const py = m.y * h;
+      const glow = 0.5 + 0.5 * Math.sin(m.phase * 1.3);
+      ctx.globalAlpha = m.alpha * glow;
+      ctx.fillStyle = i % 3 === 0 ? accent : '#d9f8ff';
+      ctx.beginPath();
+      ctx.arc(px, py, m.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   }
 
   setCoachStatus(status: string): void {
@@ -351,12 +513,14 @@ export class DriverSelect {
     this.root.classList.add('on');
     this.radarDisplayValues = handlingValues(this.selectedProfile);
     this.drawRadar(this.selectedProfile);
+    this.startAmbientLoop();
     requestAnimationFrame(() => {
       if (this.root.classList.contains('on')) this.drawRadar(this.selectedProfile);
     });
   }
 
   hide(): void {
+    this.stopAmbientLoop();
     this.clearTransition(true);
     this.parent.classList.remove('driver-select-active');
     this.root.classList.remove('on');
@@ -405,6 +569,7 @@ export class DriverSelect {
     this.portraitIncoming.style.opacity = '0';
     this.portraitIncoming.style.clipPath = '';
     this.portraitIncoming.style.transform = '';
+    this.portraitIncoming.style.filter = '';
     this.portraitIncoming.removeAttribute('data-driver');
     this.root.classList.remove('switching');
     delete this.root.dataset.transitionMode;
@@ -440,20 +605,23 @@ export class DriverSelect {
       this.portraitIncoming.dataset.driver = next.id;
       this.portraitIncoming.style.opacity = '1';
       this.root.classList.add('switching');
-      const fromClip = direction > 0 ? 'inset(0 100% 0 0)' : 'inset(0 0 0 100%)';
-      const fromX = direction > 0 ? '6px' : '-6px';
+      const fromClip = direction > 0
+        ? 'polygon(0 0, 0 0, -14% 100%, 0 100%)'
+        : 'polygon(114% 0, 100% 0, 100% 100%, 100% 100%)';
+      const toClip = 'polygon(0 0, 114% 0, 100% 100%, -14% 100%)';
+      const fromX = direction > 0 ? '10px' : '-10px';
       const portraitAnimation = this.portraitIncoming.animate([
-        { clipPath: fromClip, transform: `translateX(${fromX})` },
-        { clipPath: 'inset(0 0 0 0)', transform: 'translateX(0)' },
+        { clipPath: fromClip, transform: `translateX(${fromX}) scale(1.06)`, filter: 'saturate(1.18) brightness(1.12)' },
+        { clipPath: toClip, transform: 'translateX(0) scale(1)', filter: 'saturate(1.08) contrast(1.06) brightness(1)' },
       ], {
         duration: 200,
         easing: 'cubic-bezier(.22,.72,.2,1)',
         fill: 'forwards',
       });
       this.portraitAnimation = portraitAnimation;
-      const detailFrom = direction > 0 ? 4 : -4;
-      this.detailAnimations = [this.identity, this.radarWrap].map((element, index) => element.animate([
-        { opacity: 0.58, transform: `translateX(${detailFrom}px)` },
+      const detailFrom = direction > 0 ? 5 : -5;
+      this.detailAnimations = [this.identity, this.radarWrap].map((el, index) => el.animate([
+        { opacity: 0.56, transform: `translateX(${detailFrom}px)` },
         { opacity: 1, transform: 'translateX(0)' },
       ], {
         duration: index === 0 ? 140 : 180,
@@ -478,6 +646,7 @@ export class DriverSelect {
     this.portraitIncoming.style.opacity = '0';
     this.portraitIncoming.style.clipPath = '';
     this.portraitIncoming.style.transform = '';
+    this.portraitIncoming.style.filter = '';
     this.portraitIncoming.removeAttribute('data-driver');
     this.radarDisplayValues = handlingValues(profile);
     this.drawRadar(profile);
@@ -572,27 +741,30 @@ export class DriverSelect {
       return;
     }
     if (window.innerHeight > window.innerWidth && window.innerWidth <= 900) {
-      // A narrow portrait column cannot fit opposite diamond-axis labels.
-      // Four aligned rows retain every exact handling value without overlap.
       ctx.clearRect(0, 0, w, h);
       const rowHeight = Math.min(48, h / labels.length);
       const top = Math.max(0, (h - rowHeight * labels.length) / 2);
       const inset = 5;
+      const accent = hex(profile.color);
       labels.forEach((label, i) => {
         const y = top + i * rowHeight;
-        ctx.font = '800 11px system-ui';
+        ctx.font = '800 11px "Bahnschrift", system-ui';
         ctx.textBaseline = 'top';
         ctx.textAlign = 'left';
         ctx.fillStyle = '#f4feff';
         ctx.fillText(label, inset, y + 3);
         ctx.textAlign = 'right';
-        ctx.fillStyle = hex(profile.color);
+        ctx.fillStyle = accent;
         ctx.fillText(formatHandling(values[i]), w - inset, y + 3);
-        ctx.fillStyle = 'rgba(244,254,255,.18)';
+        ctx.fillStyle = 'rgba(244,254,255,.14)';
         ctx.fillRect(inset, y + 21, w - inset * 2, 5);
-        ctx.fillStyle = hex(profile.color);
         const amount = Math.max(.15, Math.min(1, .58 + (values[i] - .94) / .12 * .42));
-        ctx.fillRect(inset, y + 21, (w - inset * 2) * amount, 5);
+        const barW = (w - inset * 2) * amount;
+        const grad = ctx.createLinearGradient(inset, 0, inset + barW, 0);
+        grad.addColorStop(0, `${accent}88`);
+        grad.addColorStop(1, accent);
+        ctx.fillStyle = grad;
+        ctx.fillRect(inset, y + 21, barW, 5);
       });
       this.radar.dataset.layout = JSON.stringify({ mode: 'portrait-rows', width: w, height: h });
       return;
@@ -601,12 +773,13 @@ export class DriverSelect {
     const cx = w * 0.5;
     const cy = h * 0.5 + 7;
     const radius = Math.min(w, h) * 0.35;
+    const accent = hex(profile.color);
     ctx.clearRect(0, 0, w, h);
     ctx.lineJoin = 'round';
     for (let ring = 1; ring <= 4; ring++) {
       polygon(ctx, cx, cy, radius * ring / 4, labels.length);
-      ctx.strokeStyle = ring === 4 ? 'rgba(244,254,255,.8)' : 'rgba(244,254,255,.30)';
-      ctx.lineWidth = ring === 4 ? 3 : 1;
+      ctx.strokeStyle = ring === 4 ? 'rgba(244,254,255,.58)' : 'rgba(244,254,255,.22)';
+      ctx.lineWidth = ring === 4 ? 2 : 1;
       ctx.stroke();
     }
     for (let i = 0; i < labels.length; i++) {
@@ -614,11 +787,11 @@ export class DriverSelect {
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
-      ctx.strokeStyle = 'rgba(244,254,255,.32)';
+      ctx.strokeStyle = 'rgba(244,254,255,.24)';
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = '#f4feff';
-      ctx.font = '800 16px system-ui';
+      ctx.font = '800 15px "Bahnschrift", system-ui';
       const horizontal = Math.cos(a);
       const vertical = Math.sin(a);
       ctx.textAlign = horizontal > 0.25 ? 'right' : horizontal < -0.25 ? 'left' : 'center';
@@ -631,23 +804,8 @@ export class DriverSelect {
         labelY,
       );
     }
-    ctx.beginPath();
-    values.forEach((value, i) => {
-      const a = -Math.PI / 2 + i * Math.PI * 2 / labels.length;
-      const n = 0.58 + (value - 0.94) / 0.12 * 0.42;
-      const x = cx + Math.cos(a) * radius * Math.max(0.58, Math.min(1, n));
-      const y = cy + Math.sin(a) * radius * Math.max(0.58, Math.min(1, n));
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    });
-    ctx.closePath();
-    ctx.fillStyle = `${hex(profile.color)}A6`;
-    ctx.strokeStyle = hex(profile.color);
-    ctx.lineWidth = 6;
-    ctx.shadowColor = hex(profile.color);
-    ctx.shadowBlur = 14;
-    ctx.fill();
-    ctx.stroke();
-    ctx.shadowBlur = 0;
+    const pts = drawRadarPolygon(ctx, cx, cy, radius, values, accent, 4.5);
+    drawRadarVertices(ctx, pts, accent);
   }
 }
 
@@ -670,9 +828,9 @@ function drawDesktopRadar(
   const valueLabels = values.map(formatHandling);
 
   const labelWidths = labels.map((label, index) => {
-    ctx.font = `700 ${axisFontSize}px system-ui`;
+    ctx.font = `700 ${axisFontSize}px "Bahnschrift", "DIN Alternate", system-ui`;
     const axisWidth = ctx.measureText(label).width;
-    ctx.font = `900 ${valueFontSize}px system-ui`;
+    ctx.font = `900 ${valueFontSize}px "Bahnschrift", "DIN Alternate", system-ui`;
     const valueWidth = ctx.measureText(valueLabels[index]).width;
     return Math.ceil(Math.max(axisWidth, valueWidth));
   });
@@ -690,10 +848,19 @@ function drawDesktopRadar(
 
   ctx.clearRect(0, 0, w, h);
   ctx.lineJoin = 'round';
+  const accent = hex(profile.color);
+
+  const bgGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radius);
+  bgGrad.addColorStop(0, `${accent}18`);
+  bgGrad.addColorStop(1, 'rgba(6, 18, 44, 0.08)');
+  polygon(ctx, cx, cy, radius, labels.length);
+  ctx.fillStyle = bgGrad;
+  ctx.fill();
+
   for (let ring = 1; ring <= 4; ring++) {
     polygon(ctx, cx, cy, radius * ring / 4, labels.length);
-    ctx.strokeStyle = ring === 4 ? 'rgba(244,254,255,.8)' : 'rgba(244,254,255,.30)';
-    ctx.lineWidth = ring === 4 ? 3 : 1;
+    ctx.strokeStyle = ring === 4 ? 'rgba(244,254,255,.55)' : 'rgba(244,254,255,.20)';
+    ctx.lineWidth = ring === 4 ? 2 : 1;
     ctx.stroke();
   }
   for (let i = 0; i < labels.length; i++) {
@@ -701,28 +868,13 @@ function drawDesktopRadar(
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
-    ctx.strokeStyle = 'rgba(244,254,255,.32)';
+    ctx.strokeStyle = 'rgba(244,254,255,.24)';
     ctx.lineWidth = 1;
     ctx.stroke();
   }
 
-  ctx.beginPath();
-  values.forEach((value, i) => {
-    const a = -Math.PI / 2 + i * Math.PI * 2 / labels.length;
-    const n = 0.58 + (value - 0.94) / 0.12 * 0.42;
-    const x = cx + Math.cos(a) * radius * Math.max(0.58, Math.min(1, n));
-    const y = cy + Math.sin(a) * radius * Math.max(0.58, Math.min(1, n));
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  });
-  ctx.closePath();
-  ctx.fillStyle = `${hex(profile.color)}A6`;
-  ctx.strokeStyle = hex(profile.color);
-  ctx.lineWidth = 6;
-  ctx.shadowColor = hex(profile.color);
-  ctx.shadowBlur = 14;
-  ctx.fill();
-  ctx.stroke();
-  ctx.shadowBlur = 0;
+  const pts = drawRadarPolygon(ctx, cx, cy, radius, values, accent, 4);
+  drawRadarVertices(ctx, pts, accent);
 
   const labelBounds = labels.map((label, index) => {
     const width = labelWidths[index];
@@ -742,11 +894,11 @@ function drawDesktopRadar(
     const left = textAlign === 'left' ? x : textAlign === 'right' ? x - width : x - width * 0.5;
     ctx.textAlign = textAlign;
     ctx.textBaseline = 'top';
-    ctx.fillStyle = 'rgba(244,254,255,.68)';
-    ctx.font = `700 ${axisFontSize}px system-ui`;
+    ctx.fillStyle = 'rgba(220,244,255,.76)';
+    ctx.font = `700 ${axisFontSize}px "Bahnschrift", "DIN Alternate", system-ui`;
     ctx.fillText(label, x, top);
-    ctx.fillStyle = '#f4feff';
-    ctx.font = `900 ${valueFontSize}px system-ui`;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 ${valueFontSize}px "Bahnschrift", "DIN Alternate", system-ui`;
     ctx.fillText(valueLabels[index], x, top + axisFontSize + lineGap);
     return { label, left, right: left + width, top, bottom: top + labelBlockHeight };
   });
@@ -760,6 +912,54 @@ function drawDesktopRadar(
     polygon: polygonBounds,
     labels: labelBounds,
   });
+}
+
+function drawRadarPolygon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  values: number[],
+  accent: string,
+  strokeWidth: number,
+): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  ctx.beginPath();
+  values.forEach((value, i) => {
+    const a = -Math.PI / 2 + i * Math.PI * 2 / values.length;
+    const n = 0.58 + (value - 0.94) / 0.12 * 0.42;
+    const x = cx + Math.cos(a) * radius * Math.max(0.58, Math.min(1, n));
+    const y = cy + Math.sin(a) * radius * Math.max(0.58, Math.min(1, n));
+    pts.push([x, y]);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.closePath();
+  const polyGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radius);
+  polyGrad.addColorStop(0, `${accent}44`);
+  polyGrad.addColorStop(0.75, `${accent}8C`);
+  polyGrad.addColorStop(1, `${accent}BF`);
+  ctx.fillStyle = polyGrad;
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = strokeWidth;
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 16;
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  return pts;
+}
+
+function drawRadarVertices(ctx: CanvasRenderingContext2D, pts: Array<[number, number]>, accent: string): void {
+  for (const [x, y] of pts) {
+    ctx.beginPath();
+    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = `${accent}55`;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, 2.3, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  }
 }
 
 function formatHandling(value: number): string {

@@ -504,9 +504,13 @@ export class Race implements RaceView {
     this.track(dt, false);
     if (this.phase !== 'racing') return;
     this.sortPlaces();
-    if (this.finalStationArmed && this.player().finished) {
-      this.completePlayerFinale(this.player());
-      return;
+    if (this.finalStationArmed) {
+      const finishedHuman = this.players().find((p) => p.finished && !p.eliminated);
+      if (finishedHuman) {
+        this.primaryPlayerId = finishedHuman.id;
+        this.completePlayerFinale(finishedHuman);
+        return;
+      }
     }
     if (this.challengeTier === 'ordinary' && this.player().place === 1) this.challengeTier = 'excellent';
     this.trackBattles(dt);
@@ -548,6 +552,9 @@ export class Race implements RaceView {
             st.airborne || st.position.y > 0.5;
           const crossing = this.course.crossFinalStation(this.previousWorld[id], st.position, airborne);
           if (crossing >= 0) this.finishAtFinal(racer, crossing, this.lastTrackDt);
+          else if (this.course.finalPortalBeyondGate(this.previousWorld[id], st.position, airborne)) {
+            this.finishAtFinal(racer, 1, this.lastTrackDt);
+          }
         }
       }
       this.previousWorld[id].copy(boat.state.position);
