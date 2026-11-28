@@ -387,6 +387,7 @@ export interface ISpray {
     side: number,
     forwardSpeed: number,
     count?: number,
+    turnIntensity?: number,
   ): void;
   /** Directional launch sheet: forward and right are planar unit vectors. */
   takeoff(pos: THREE.Vector3, forward: THREE.Vector3, right: THREE.Vector3, count: number, speed: number): void;
@@ -400,6 +401,7 @@ export interface ISpray {
     visualScale?: number,
     sourceId?: number,
     lateralBias?: number,
+    fromFlight?: boolean,
   ): void;
   update(dt: number, t: number): void;
   clear(): void;

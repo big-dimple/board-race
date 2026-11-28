@@ -85,3 +85,8 @@
   - **彻底告别积木拼接与硬色带**：废弃旧版方形 `armorPlate` 护甲片、独立肩球与脚部 `BoxGeometry` 方块，`riderMesh.ts` 改为四套连续索引光滑曲面放样体（实心骨盆/脊柱/速度驼峰/碳纤护颈圈、无缝三角肌-二头肌-小臂收窄-手套-握把曲指、大腿-护膝块-小腿肚-MotoGP 流线短靴），按 6 名角色体格比例差异（如女将 `tide`/`sol` 纤巧肩腰、重装 `reef` 宽肩）实时生成并缓存。
   - **像素级清晰涂装与编织碳纤着色器（`riderMaterial.ts`）**：统一使用 Arcane 风格平滑半兰伯特包裹漫反射 + GGX 微表面高光 + 清漆双高光 + 水花湿润光泽，通过 `aLivery` + `fwidth()` 在片元着色器绘制锐利背部 V 型标志、锁骨徽章、手套腕口与 2×2 斜纹碳纤编织肌理；全员共用一份衣料与头盔材质不增 draw call。
   - **11 环风洞头盔与无穿帮深度闭塞**：`helmet.ts` 升级为 11 环流线壳体配前掠颌线与曲面尾翼/鸭尾/帽檐，虹膜镜片平贴入框并用 `reflect(-V, N)` 解析反射天空地平线与海面耀斑；车手与头盔维持开启 `LAYER_INK` PrePass 写入，阻断船身轮廓线穿透人体。
+- 2026-11-28 Phase 5 四原型流体水花重构：
+  - **摒弃卡通硬水滴与纸片墙**：[`src/water/spray.ts`](../src/water/spray.ts) 接入 `OceanField.waterTexture`（Mip-mapped 6 阶 fBm + 3 阶 Worley `uTN`），替换为四类真实流体原型（`KIND_MIST=0` 丝滑海雾、`KIND_STREAK=1` 撕裂水鞭、 `KIND_BEAD=2` 阳光水珠、`KIND_PLUME=3` 各向异性拉伸尾羽水扇），并由船艏/舷边双侧连续喷涌、转弯外舷随 `turnIntensity` 切水起扇；着水改用克制 3D 马蹄形涌浪环 + 贴波沸腾圈并随 `setSubmersion()` 隐没，保留 `splash-dive` 水下切镜冲击力。
+- 2026-11-28 Phase 6 Metkayina 水上部族雾桥与全赛道门重塑：
+  - **5MB 参考着色手法深化落地**：新增 [`src/game/tribalCourseArt.ts`](../src/game/tribalCourseArt.ts)，集成 `tN`/`tCau`、`02-tower` 丝绸飘动解析法线与背光透射（`bannerWob`）、三层物理受光与毛细水线浸润、以及有机双波扫掠雾桥流体着色；所有新增程序材质共享线性 HDR 色阶与零 `CanvasTexture` 热路径。
+  - **全赛道部族海礁视觉协同**：浮标升级为漂流木藤筏+生物贝壳灯笼（保留小黄鸭气球与碰撞/击飞契约）；7 组飞行门升级为镂空鲸骨浮木拱顶+珊瑚肋条+双侧随风摇曳 Reef-Silk 长幡+细分曼陀罗准星环；雾桥演化为夜间发亮、白天流动的 Pandora 灵流天桥配水线垂丝帘；起点龙门新增顶部鲸骨皇冠拱、中心灵珠、下部浮木护套与双侧礁丝长帆；终点 `final-station` 升级为双螺旋青金能量柱 + 贴波焦散祭环 + 28 枚 `Atokirina` 灵种粒，完整保留全部 `layer`/`collision`/`harness` 契约。

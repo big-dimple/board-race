@@ -149,9 +149,9 @@ const TUNING = {
   wakeDriftBoost: 0.4,   // wake intensity add while drifting
   wakeBoostBoost: 0.5,   // wake intensity add while boosting
   cruiseSprayMinSpeed: 10, // m/s, speed threshold where hull chine spray begins
-  cruiseSprayPeriod: 0.065, // s between straight-line cruising spray pulses
+  cruiseSprayPeriod: 0.042, // s between overlapping continuous cruising chine sheets
   turnSprayG: 6,         // |lateralG| that starts leeward-chine spray
-  turnSprayPeriod: 0.09, // s between chine spray bursts
+  turnSprayPeriod: 0.045, // s between overlapping carving rooster-tail sheets
   boostSprayPeriod: 0.08,// s between stern spray bursts while boosting
   opponentWakeScale: 0.68, // retain water contact without competing with the raised chain-drift wind
 } as const;
@@ -1804,46 +1804,52 @@ export class Boat implements IBoat {
     }
     this.wakePreviousStrength = this.wakeInteractionStrength;
 
-    // ---- straight-line cruising & planing spray along hull chines ----
+    // ---- straight-line cruising & planing spray along both hull chines ----
     if (!st.airborne && st.flightPhase === 'surface' && speedAbs > TUNING.cruiseSprayMinSpeed &&
         Math.abs(this.lateralG) <= TUNING.turnSprayG) {
       this.cruiseSprayCd -= dt;
       if (this.cruiseSprayCd <= 0) {
-        this.cruiseSprayCd = TUNING.cruiseSprayPeriod;
-        this.cruiseSpraySide = -this.cruiseSpraySide;
-        const side = this.cruiseSpraySide;
-        // Chine contact point: mid-to-stern where the planing hull slices the water
-        const longOffset = 0.45;
-        _v2.set(
-          pos.x + portX * side * (W * 0.92) - fwdX * longOffset,
-          (side > 0 ? hMidL : hMidR) + 0.04,
-          pos.z + portZ * side * (W * 0.92) - fwdZ * longOffset,
-        );
+        this.cruiseSprayCd = this.playerOwned ? 0.048 : 0.072;
+        const longOffset = 0.25;
         _v1.set(fwdX, 0, fwdZ);
         _v3.set(portX, 0, portZ);
-        const count = this.playerOwned ? 3 : Math.max(0, Math.round(3 * this.opponentFxScale));
-        if (count > 0) this.spray.chine(_v2, _v1, _v3, side, speedAbs, count);
+        const count = this.playerOwned ? 3 : Math.max(1, Math.round(2 * this.opponentFxScale));
+        for (const side of [-1, 1]) {
+          _v2.set(
+            pos.x + portX * side * (W * 0.94) - fwdX * longOffset,
+            (side > 0 ? hMidL : hMidR) + 0.03,
+            pos.z + portZ * side * (W * 0.94) - fwdZ * longOffset,
+          );
+          if (count > 0) this.spray.chine(_v2, _v1, _v3, side, speedAbs, count, 0);
+        }
       }
     } else {
       this.cruiseSprayCd = 0;
     }
 
-    // ---- turn spray off the leeward chine ----
+    // ---- turn & drift carving spray off the leeward chine ----
     if (!st.airborne && st.flightPhase === 'surface' && Math.abs(this.lateralG) > TUNING.turnSprayG &&
         !(!this.playerOwned && surfaceDrift)) {
       this.turnSprayCd -= dt;
       if (this.turnSprayCd <= 0) {
         this.turnSprayCd = TUNING.turnSprayPeriod;
         const side = this.lateralG > 0 ? -1 : 1; // turning left → spray off the starboard chine
+        const turnIntensity = clamp(
+          (Math.abs(this.lateralG) - 4.5) / 13.5 + (surfaceDrift ? 0.38 : 0),
+          0.28,
+          1.0,
+        );
         _v2.set(
-          pos.x + portX * side * (W + 0.1) - fwdX * 0.6,
-          (side > 0 ? hMidL : hMidR) + 0.06,
-          pos.z + portZ * side * (W + 0.1) - fwdZ * 0.6,
+          pos.x + portX * side * (W + 0.06) - fwdX * 0.35,
+          (side > 0 ? hMidL : hMidR) + 0.04,
+          pos.z + portZ * side * (W + 0.06) - fwdZ * 0.35,
         );
         _v1.set(fwdX, 0, fwdZ);
         _v3.set(portX, 0, portZ);
-        const count = this.playerOwned ? 2 : Math.max(1, Math.round(1 * this.opponentFxScale));
-        this.spray.chine(_v2, _v1, _v3, side, speedAbs, count);
+        const count = this.playerOwned
+          ? (surfaceDrift ? 4 : 3)
+          : Math.max(1, Math.round(2 * this.opponentFxScale));
+        this.spray.chine(_v2, _v1, _v3, side, speedAbs, count, turnIntensity);
       }
     } else {
       this.turnSprayCd = 0;
@@ -2881,6 +2887,7 @@ export class Boat implements IBoat {
       this.playerOwned ? 1 : this.opponentFxScale,
       this.id,
       lateralBias,
+      fromFlight,
     );
     _v2.set(pos.x - fwdX * 2.3, sternY + 0.05, pos.z - fwdZ * 2.3);
     this.wake.push(_v2, fwdX, fwdZ, 1);

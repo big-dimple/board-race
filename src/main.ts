@@ -218,6 +218,7 @@ const jetTrail = new JetTrailSystem();
 stage.scene.add(jetTrail.object);
 
 const course = new Course();
+course.setOceanField(oceanField);
 stage.scene.add(course.object);
 const honorTargets = new HonorTargetSystem(course);
 stage.scene.add(honorTargets.object);
@@ -290,6 +291,8 @@ missileBlasts.warmup(stage.renderer);
 honorTargets.warmup(stage.renderer);
 oceanField.warmup(stage.renderer);
 oceanField.update(stage.renderer, 0, timeOfDayManager.blend, 0);
+spray.warmup(stage.renderer, stage.camera);
+course.warmup(stage.renderer, stage.camera);
 underwaterWorld.warmup(stage.renderer, stage.camera);
 hdrCelebration.warmup(stage.renderer);
 cinemaTypography.warmup(stage.renderer);
@@ -937,6 +940,7 @@ function syncWaterAndAtmosphere(dt: number, t: number, focus: Boat, cameraPos: T
 
   underwaterWorld.update(dt, t, cameraPos, focus.state.position, sub, timeOfDayManager.blend);
   ocean.setSubmersion(sub);
+  spray.setSubmersion(sub);
   audio.setSubmersion(sub);
   pipeline.setMeniscusState({
     submersion: sub,
@@ -6414,11 +6418,7 @@ function scenario(name: string): void {
       // "start" under the night override (the seeded night path renders the
       // identical scene; only the seed source differs).
       timeOfDayManager.setOverride('night', true);
-      sky.setTimeOfDay('night', 1.0);
-      ocean.setTimeOfDay('night', 1.0);
-      course.setTimeOfDay('night', 1.0);
-      honorTargets.setTimeOfDay('night', 1.0);
-      lighthouse.setTimeOfDay('night', 1.0);
+      syncEnvironmentTimeOfDay('night', 1.0);
       advanceUntil(() => race.phase === "racing", 8);
       loop.advance(2.2);
       break;

@@ -30,7 +30,8 @@
 | 玩家控制与可见玩法 | `README.md` |
 | 跨模块类型和状态 | `src/contracts.ts` |
 | 船与飞行物理 | `src/game/boat.ts` |
-| 路线、门和视觉分支 | `src/game/course.ts` |
+| 路线、门和视觉分支 | `src/game/course.ts`、`src/game/tribalCourseArt.ts` |
+| 流体水花与着水涌浪 | `src/water/spray.ts` |
 | 比赛生命周期、失败、排名与玩家淘汰 | `src/game/race.ts` |
 | 双打淘汰后的支援 / 浪花互动 | `src/game/duoInteraction.ts` |
 | 荣誉目标、账本与稳定 id | `src/game/honors.ts` |

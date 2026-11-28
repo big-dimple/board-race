@@ -50,6 +50,21 @@ import { PALETTE } from '../core/palette';
 import { RACER_DEFS } from './racers';
 import { WAVES_GLSL, waterHeight, waterNormalInto } from '../water/waves';
 import { createToonMaterial } from '../cel/toonMaterial';
+import type { OceanField } from '../water/oceanField';
+import {
+  buildMetkayinaBuoyVisual,
+  buildMetkayinaFinalSanctum,
+  buildMetkayinaFlightGate,
+  buildStartGantryTribalAccents,
+  createMistBridgeCurtainMaterial,
+  createMistBridgeRailMaterial,
+  createMistBridgeRibbonMaterial,
+  createTribalArtContext,
+  createTribalCourseAssets,
+  type ReactiveShaderMaterial,
+  type TribalArtContext,
+  type TribalCourseAssets,
+} from './tribalCourseArt';
 import { addOutline } from '../cel/outline';
 
 // -------------------------------------------------------------- spline ----
@@ -710,51 +725,6 @@ function wrapU(u: number): number {
   return ((u % 1) + 1) % 1;
 }
 
-// ------------------------------------------------------- canvas textures ----
-
-function hexCss(hex: number): string {
-  return '#' + hex.toString(16).padStart(6, '0');
-}
-
-/**
- * Hard-banded horizontal stripe texture for the gate buoys: foam white bands
- * (lower half shaded so the white never reads as a blown #fff slab) + deep
- * ink separators + one committed orange accent band. Crisp rects only
- * (no AA mush), NearestFilter on BOTH filters with no mipmaps so the bands
- * stay razor-hard at any distance instead of blending to gray-green.
- */
-function makeStripeTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
-  const g = c.getContext('2d')!;
-  // big stripe period: accent band reads at range, ink separators stay crisp
-  // (canvas y=0 maps to the cylinder TOP: each foam band is bright on its
-  // upper half, shade-toned on its lower half)
-  const bands: readonly (readonly [number, number])[] = [
-    [PALETTE.foam, 10],
-    [PALETTE.cloudShade, 10],
-    [PALETTE.ink, 8],
-    [PALETTE.hullReef, 18],
-    [PALETTE.ink, 8],
-    [PALETTE.foam, 5],
-    [PALETTE.cloudShade, 5],
-  ];
-  let y = 0;
-  for (const [hex, h] of bands) {
-    g.fillStyle = hexCss(hex);
-    g.fillRect(0, y, 64, h);
-    y += h;
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.NoColorSpace; // palette values verbatim, like the toon pipeline
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
-  return tex;
-}
-
 /** Continuous block strokes keep START legible without a canvas upload. */
 const START_GLYPHS: Record<string, readonly (readonly [number, number, number, number])[]> = {
   S: [[0, .78, 1, .22], [0, .39, 1, .22], [0, 0, 1, .22], [0, .5, .22, .5], [.78, 0, .22, .5]],
@@ -1152,93 +1122,6 @@ function makeStartGantryVisuals(): StartGantryVisuals {
 }
 
 /** Pink low-altitude lock: the open mist aperture only exists above this field. */
-function makeFlightLockTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
-  const g = c.getContext('2d')!;
-  g.clearRect(0, 0, c.width, c.height);
-  g.strokeStyle = hexCss(PALETTE.uiWarn);
-  g.lineWidth = 15;
-  g.beginPath();
-  g.moveTo(8, 10);
-  g.lineTo(248, 118);
-  g.moveTo(248, 10);
-  g.lineTo(8, 118);
-  g.stroke();
-  g.fillStyle = hexCss(PALETTE.foam);
-  g.font = '900 27px Arial Black, system-ui, sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText('AIR ONLY', 128, 64);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
-  return tex;
-}
-
-const STRIPE_SUN = new THREE.Vector3(PALETTE.sunDir[0], PALETTE.sunDir[1], PALETTE.sunDir[2]).normalize();
-/** Fog target for striped surfaces: foam pulled toward the horizon color —
- *  far buoys/banner read as pale graphic poles, never black clusters. */
-const STRIPE_FOG = new THREE.Color().setHex(PALETTE.foam, THREE.NoColorSpace)
-  .lerp(new THREE.Color().setHex(PALETTE.skyHorizon, THREE.NoColorSpace), 0.35);
-
-/**
- * Minimal banded-toon material with a map (createToonMaterial takes no map):
- * 3 hard lighting bands over the texture, palette sun direction. The shadow
- * floor stays high enough that the shadow band still reads as a COLOR
- * (never the dead-black void the old ink towers fell into). `shadowFloor`
- * 0.8 for the banner: a graphic panel that must read bright from BOTH sides.
- * Distance is tinted in two hard bands toward STRIPE_FOG (same banded-fog
- * language as the ocean/toon fog), so distant stripes melt pale instead of
- * aliasing into ink lumps.
- */
-function makeStripeToon(map: THREE.Texture, shadowFloor = 0.52): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    name: 'StripeToon',
-    uniforms: {
-      uMap: { value: map },
-      uSunDir: { value: STRIPE_SUN },
-      uFloor: { value: shadowFloor },
-      uFog: { value: STRIPE_FOG },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec2 vUv;
-      varying float vDist;
-      void main() {
-        vN = normalize(mat3(modelMatrix) * normal);
-        vUv = uv;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vDist = -mv.z;
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform sampler2D uMap;
-      uniform vec3 uSunDir;
-      uniform float uFloor;
-      uniform vec3 uFog;
-      varying vec3 vN;
-      varying vec2 vUv;
-      varying float vDist;
-      void main() {
-        vec3 base = texture2D(uMap, vUv).rgb;
-        float ndl = dot(normalize(vN), uSunDir) * 0.5 + 0.5;
-        float band = step(0.35, ndl) * 0.48 + step(0.72, ndl) * 0.52;
-        vec3 col = base * (uFloor + (1.0 - uFloor) * band);
-        // two hard distance bands toward the pale stripe-fog color
-        float fog = step(240.0, vDist) * 0.35 + step(700.0, vDist) * 0.45;
-        col = mix(col, uFog, min(fog, 1.0));
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-    side: THREE.FrontSide,
-  });
-}
-
 // ---------------------------------------------------------------- ribbon ----
 
 const RIBBON_SEGS = 1400;
@@ -1306,10 +1189,16 @@ type SurfaceGuideUniforms = ReturnType<typeof createSurfaceGuideUniforms>;
  * A low-opacity virtual wake. The ocean remains the dominant surface; soft
  * packets and two inner filaments carry motion without drawing road edges.
  */
-function buildRibbonMaterial(uniforms: SurfaceGuideUniforms): THREE.ShaderMaterial {
+function buildRibbonMaterial(ctx: TribalArtContext, uniforms: SurfaceGuideUniforms): THREE.ShaderMaterial {
+  const allUniforms = {
+    ...uniforms,
+    uTN: ctx.uTN,
+    uTCau: ctx.uTCau,
+    uHasField: ctx.uHasField,
+  };
   return new THREE.ShaderMaterial({
     name: 'RacingLine',
-    uniforms,
+    uniforms: allUniforms,
     vertexShader: /* glsl */ `
       uniform float uTime;
       varying float vS;
@@ -1347,6 +1236,9 @@ function buildRibbonMaterial(uniforms: SurfaceGuideUniforms): THREE.ShaderMateri
       uniform float uMaskFeather;
       uniform float uNightBlend;
       uniform float uEmissiveFloor;
+      uniform sampler2D uTN;
+      uniform sampler2D uTCau;
+      uniform float uHasField;
       varying float vS;
       varying float vSide;
       varying float vDist;
@@ -1389,13 +1281,18 @@ function buildRibbonMaterial(uniforms: SurfaceGuideUniforms): THREE.ShaderMateri
         float chevSpan = smoothstep(0.015, 0.06, side) * (1.0 - smoothstep(0.24, 0.35, side));
         float chevrons = chevBlade * chevSpan;
 
-        // Wave-trough transparency pockets: swells read naturally right through the track
+        // Avatar Spirit-Current pockets: OceanField tN + tCau caustics over wave swells
         float swellWindow = smoothstep(-0.28, 0.42, vWaveH);
-        float current = 0.5 + 0.26 * sin(vS * 0.29 - uTime * 1.15 + vSide * 2.8) +
-          0.16 * sin(vS * 0.73 + uTime * 0.62 - vSide * 5.2) +
-          0.08 * sin(vS * 1.37 - uTime * 1.9);
-        float waterPocket = smoothstep(0.32, 0.78, current) * (0.42 + 0.58 * swellWindow);
-        float veil = softEdge * (0.026 + waterPocket * 0.048 + packet * 0.02);
+        float tNFbm = 0.5;
+        float cauVal = 0.4;
+        if (uHasField > 0.5) {
+          tNFbm = texture2D(uTN, vec2(vSide * 0.45, vS * 0.045 - uTime * 0.22)).g;
+          cauVal = texture2D(uTCau, vec2(vSide * 0.6 + 0.5, vS * 0.09 - uTime * 0.35)).r;
+        }
+        float current = 0.48 + 0.24 * sin(vS * 0.29 - uTime * 1.15 + vSide * 2.8) + (tNFbm - 0.5) * 0.45;
+        float waterPocket = smoothstep(0.30, 0.78, current) * (0.42 + 0.58 * swellWindow);
+        float causticVeil = smoothstep(0.7, 2.2, cauVal) * softEdge * 0.095;
+        float veil = softEdge * (0.026 + waterPocket * 0.052 + packet * 0.024) + causticVeil;
         float centerThread = (1.0 - smoothstep(0.016, 0.058, side)) * (0.14 + 0.16 * swellWindow);
 
         float nightPulse = mix(1.0, 1.42, uNightBlend);
@@ -1560,6 +1457,7 @@ interface FlightGate {
   group: THREE.Group;
   pulse: number;
   anchor: THREE.Mesh;
+  materials: ReactiveShaderMaterial[];
   cleared: boolean;
 }
 
@@ -1569,8 +1467,8 @@ interface FlightRouteVisual {
   ribbonMesh: THREE.Mesh;
   ribbon: THREE.ShaderMaterial;
   curtain: THREE.ShaderMaterial;
-  rail: THREE.MeshBasicMaterial;
-  ring: THREE.MeshBasicMaterial;
+  rail: ReactiveShaderMaterial;
+  ring: ReactiveShaderMaterial;
   gates: FlightGate[];
   deployActive: boolean;
   deployTime: number;
@@ -1769,6 +1667,8 @@ export class Course implements ICourse {
   readonly flightExitU = FLIGHT_EXIT_U;
   readonly flightGateUs = FLIGHT_GATE_US;
 
+  private readonly tribalCtx: TribalArtContext;
+  private readonly tribalAssets: TribalCourseAssets;
   private readonly ribbonMat: THREE.ShaderMaterial;
   private readonly stripMat: THREE.ShaderMaterial;
   private readonly flightVisuals: FlightRouteVisual[];
@@ -1858,7 +1758,6 @@ export class Course implements ICourse {
   private presentationTime = 0;
   private guidanceStatusOwnerId = 0;
   private timeOfDayBlend = 0;
-  private checkpointConeMat?: THREE.Material;
   private checkpointFoamRingMat?: THREE.Material;
   private startTowerAccentMat?: THREE.Material;
   private startTowerCapMat?: THREE.Material;
@@ -1875,6 +1774,8 @@ export class Course implements ICourse {
   constructor() {
     this.object = new THREE.Group();
     this.object.name = 'course';
+    this.tribalCtx = createTribalArtContext();
+    this.tribalAssets = createTribalCourseAssets(this.tribalCtx);
     const surfaceGuide = this.buildRibbon();
     this.ribbonMat = surfaceGuide.ribbon;
     this.stripMat = this.buildStartStrip();
@@ -1891,10 +1792,27 @@ export class Course implements ICourse {
     this.finalPortalRight.set(this.finalPortalForward.z, 0, -this.finalPortalForward.x).normalize();
   }
 
+  setOceanField(field: OceanField | null): void {
+    this.tribalCtx.setOceanField(field);
+  }
+
+  warmup(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    const prevVis = this.flightVisuals.map((v) => v.group.visible);
+    const prevFinalVis = this.finalStation?.visible ?? false;
+    if (this.flightVisuals[0]) this.flightVisuals[0].group.visible = true;
+    if (this.finalStation) this.finalStation.visible = true;
+    renderer.compile(this.object, camera);
+    for (let i = 0; i < this.flightVisuals.length; i++) {
+      this.flightVisuals[i].group.visible = prevVis[i];
+    }
+    if (this.finalStation) this.finalStation.visible = prevFinalVis;
+  }
+
   setTimeOfDay(tod: 'day' | 'night', blend?: number): void {
     const b = blend !== undefined ? blend : tod === 'night' ? 1.0 : 0.0;
     const clamped = Math.max(0, Math.min(1, b));
     this.timeOfDayBlend = clamped;
+    this.tribalCtx.setTimeOfDay(tod, clamped);
 
     this.ribbonMat.uniforms.uNightBlend.value = clamped;
     this.ribbonMat.uniforms.uEmissiveFloor.value = THREE.MathUtils.lerp(1.0, 1.8, clamped);
@@ -1914,10 +1832,6 @@ export class Course implements ICourse {
       }
     }
 
-    if (this.checkpointConeMat && 'emissiveIntensity' in this.checkpointConeMat) {
-      (this.checkpointConeMat as unknown as { emissiveIntensity: number }).emissiveIntensity =
-        THREE.MathUtils.lerp(0.5, 1.8, clamped);
-    }
     if (this.checkpointFoamRingMat && 'emissiveIntensity' in this.checkpointFoamRingMat) {
       (this.checkpointFoamRingMat as unknown as { emissiveIntensity: number }).emissiveIntensity =
         THREE.MathUtils.lerp(0.4, 1.0, clamped);
@@ -3844,6 +3758,7 @@ export class Course implements ICourse {
 
   update(dt: number, t: number): void {
     this.presentationTime = t;
+    this.tribalCtx.setTime(t);
     this.ribbonMat.uniforms.uTime.value = t;
     for (const pm of this.startPennantMats) {
       pm.uniforms.uTime.value = t;
@@ -3882,16 +3797,24 @@ export class Course implements ICourse {
         (this.finalCelebrating ? 0.28 : 0.18) + burst * 0.22 + cross * 0.2) * (1 + this.timeOfDayBlend * 0.45);
       this.finalStation.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
-        const material = object.material as THREE.MeshBasicMaterial;
         const baseOpacity = Number(object.userData.finalBaseOpacity ?? 0);
-        if (baseOpacity > 0) material.opacity = Math.min(1.0, baseOpacity * blend * pulse);
+        const nextAlpha = Math.min(1.0, baseOpacity * blend * pulse);
+        if (object.material instanceof THREE.ShaderMaterial) {
+          if (baseOpacity > 0 && object.material.uniforms.uOpacity) {
+            object.material.uniforms.uOpacity.value = nextAlpha;
+          }
+        } else {
+          const material = object.material as THREE.MeshBasicMaterial;
+          if (baseOpacity > 0) material.opacity = nextAlpha;
+        }
         const particle = Number(object.userData.finalParticle ?? -1);
         if (particle >= 0) {
           const speedMult = 1 + this.timeOfDayBlend * 0.35;
-          object.position.y = 1.2 + ((t * ((1.5 + particle * 0.035) * speedMult) + particle * 1.17) % 10.5);
+          const phase = t * (1.25 + (particle % 7) * 0.08) * speedMult + particle * 1.17;
+          object.position.y = 0.8 + (phase % 11.4);
           object.rotation.y = t * (0.9 + particle * 0.04);
-          const drift = Math.sin(t * 1.7 + particle * 2.1) * 0.28;
-          object.position.z = drift;
+          const angle = phase * 1.15;
+          object.position.z = Math.sin(angle + particle) * 0.65;
         }
       });
     }
@@ -3955,6 +3878,10 @@ export class Course implements ICourse {
         const p = gate.pulse / 0.36;
         gate.group.scale.setScalar(1 + p * 0.1);
         gate.group.visible = !gate.cleared || gate.pulse > 0.06;
+        for (const gm of gate.materials) {
+          if (gm.uniforms.uWarn) gm.uniforms.uWarn.value = warn;
+          if (gm.uniforms.uPulse) gm.uniforms.uPulse.value = p;
+        }
         const distance = upcoming ? gate.center.distanceTo(this.playerPosition) : 0;
         const far = Math.max(0, Math.min(1, (distance - 70) / 150));
         const smoothFar = far * far * (3 - 2 * far);
@@ -3963,7 +3890,7 @@ export class Course implements ICourse {
         if (upcoming) this.playerTargetAnchorScale = anchorScale;
         gate.anchor.rotation.z = this.flightFlowTime * 0.18;
         const anchorAlpha = (0.68 + Math.sin(this.flightFlowTime * 3.4) * 0.12) * (1 + this.timeOfDayBlend * 0.32);
-        (gate.anchor.material as THREE.MeshBasicMaterial).opacity = Math.min(1.0, anchorAlpha);
+        (gate.anchor.material as ReactiveShaderMaterial).opacity = Math.min(1.0, anchorAlpha);
       }
     }
     this.updateSecondaryPresentation(dt, t);
@@ -4283,9 +4210,9 @@ export class Course implements ICourse {
     ribbonGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     ribbonGeo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     ribbonGeo.setIndex(new THREE.BufferAttribute(idx, 1));
-    const ribbonMat = new THREE.ShaderMaterial({
-      name: 'FlightRoute',
-      uniforms: {
+    const ribbonMat = createMistBridgeRibbonMaterial(
+      this.tribalCtx,
+      {
         uTime: { value: 0 },
         uWarn: { value: 0 },
         uDistress: { value: 0 },
@@ -4306,8 +4233,6 @@ export class Course implements ICourse {
         uFoam: { value: new THREE.Color().setHex(PALETTE.flightMist, THREE.NoColorSpace) },
         uTurnColor: { value: new THREE.Color().setHex(PALETTE.sunFlare, THREE.NoColorSpace) },
         uWarnColor: { value: new THREE.Color().setHex(PALETTE.uiWarn, THREE.NoColorSpace) },
-        // A neutral mist corridor: the ocean supplies its own blue while white
-        // structure carries distance and motion without another color slab.
         uPanelAlpha: { value: FLIGHT_GUIDE_PANEL_ALPHA },
         uPanelBeatAlpha: { value: FLIGHT_GUIDE_PANEL_BEAT_ALPHA },
         uCenterAlpha: { value: FLIGHT_GUIDE_CENTER_ALPHA },
@@ -4315,193 +4240,13 @@ export class Course implements ICourse {
         uFlowAlpha: { value: FLIGHT_GUIDE_FLOW_ALPHA },
         uFarStart: { value: FLIGHT_GUIDE_FAR_START_M },
         uFarEnd: { value: FLIGHT_GUIDE_FAR_END_M },
-        // Warm color belongs to the authored chevrons, never the whole route.
         uTurnTintMax: { value: 0.14 },
         uNightBlend: { value: 0 },
         uEmissiveFloor: { value: 1.0 },
       },
-      vertexShader: /* glsl */ `
-        uniform float uTime;
-        uniform float uRecovery;
-        uniform float uRecoverySurface;
-        uniform float uGateF;
-        uniform float uEntryF;
-        varying vec2 vUv;
-        varying float vViewDepth;
-        ${WAVES_GLSL}
-        void main() {
-          vUv = uv;
-          vec3 p = position;
-          float approach = 1.0 - smoothstep(uEntryF, min(1.0, uEntryF + 0.03), uv.y);
-          p.y = mix(p.y, waveHeight(p.xz, uTime) + 0.22, approach);
-          float recoveryTail = uRecovery * uRecoverySurface * step(uGateF - 0.003, uv.y);
-          p.y = mix(p.y, waveHeight(p.xz, uTime) + 0.22, recoveryTail);
-          vec4 viewPosition = modelViewMatrix * vec4(p, 1.0);
-          vViewDepth = max(0.0, -viewPosition.z);
-          gl_Position = projectionMatrix * viewPosition;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform float uTime;
-        uniform float uWarn;
-        uniform float uDistress;
-        uniform float uReady;
-        uniform float uTurn;
-        uniform float uHasTurn;
-        uniform float uTurnFrom;
-        uniform float uTurnTo;
-        uniform float uRecovery;
-        uniform float uRecoveryProgress;
-        uniform float uGateF;
-        uniform vec3 uFlight;
-        uniform vec3 uFlightDeep;
-        uniform vec3 uRecoveryColor;
-        uniform vec3 uInk;
-        uniform vec3 uFoam;
-        uniform vec3 uTurnColor;
-        uniform vec3 uWarnColor;
-        uniform float uPanelAlpha;
-        uniform float uPanelBeatAlpha;
-        uniform float uCenterAlpha;
-        uniform float uEdgeAlpha;
-        uniform float uFlowAlpha;
-        uniform float uFarStart;
-        uniform float uFarEnd;
-        uniform float uTurnTintMax;
-        uniform float uNightBlend;
-        uniform float uEmissiveFloor;
-        varying vec2 vUv;
-        varying float vViewDepth;
-        void main() {
-          float farBoost = smoothstep(uFarStart, uFarEnd, vViewDepth);
-          float uvPixel = max(fwidth(vUv.x), 0.0005);
-          // Corridor storm: the mist shreds and its ink edges thrash while the
-          // player is off-route. Calm frames keep the exact old field.
-          float distress = uDistress;
-          // Losing-control band gets its own curve so the storm visibly
-          // shifts gear instead of just sliding along one ramp.
-          float stormDeep = smoothstep(0.42, 0.85, distress);
-          float wuvX = vUv.x;
-          if (distress > 0.001) {
-            float thrash = sin(vUv.y * 84.0 + uTime * 19.0) * 0.62 +
-              sin(vUv.y * 31.0 - uTime * 12.5 + 1.7) * 0.38;
-            wuvX += thrash * (0.045 * distress + 0.05 * stormDeep);
-          }
-          float side = min(wuvX, 1.0 - wuvX);
-          float inkWidth = max(0.011, uvPixel * 1.05);
-          float edgeWidth = max(0.052, uvPixel * 2.2);
-          float inkEdge = 1.0 - smoothstep(inkWidth * 0.25, inkWidth, side);
-          float edgeBand = (1.0 - smoothstep(inkWidth * 0.7, edgeWidth, side)) *
-            (1.0 - inkEdge * 0.82);
-
-          float wave = sin(vUv.y * 46.0 - uTime * 4.2) * 0.011;
-          float flowWidth = max(0.018, uvPixel * 1.2);
-          float flowA = 1.0 - smoothstep(flowWidth * 0.35, flowWidth,
-            abs(wuvX - (0.42 + wave)));
-          float flowB = 1.0 - smoothstep(flowWidth * 0.35, flowWidth,
-            abs(wuvX - (0.58 - wave)));
-          float packetPhase = fract(vUv.y * 12.0 - uTime * 1.72);
-          float packetTail = smoothstep(0.02, 0.18, packetPhase) *
-            (1.0 - smoothstep(0.58, 0.96, packetPhase));
-          float packetHead = 1.0 - smoothstep(0.035, 0.13, abs(packetPhase - 0.18));
-          float packet = max(packetTail * 0.58, packetHead);
-          float flow = max(flowA, flowB) * (0.2 + packet * 0.8);
-          float turnIn = smoothstep(uTurnFrom, min(uTurnFrom + 0.025, uTurnTo), vUv.y);
-          float turnOut = 1.0 - smoothstep(max(uTurnFrom, uTurnTo - 0.025), uTurnTo, vUv.y);
-          float turnZone = uHasTurn * turnIn * turnOut;
-          float panelCell = smoothstep(0.04, 0.13, fract(vUv.y * 18.0)) *
-            (1.0 - smoothstep(0.82, 0.96, fract(vUv.y * 18.0)));
-          // Low-frequency density changes make the corridor read as moving
-          // air and sea spray. The field never reaches zero, so the route
-          // remains stable while its surface stops looking like glass.
-          float mistWave = 0.5 + 0.24 * sin(vUv.y * 13.0 - uTime * 0.72 + wuvX * 5.0) +
-            0.17 * sin(vUv.y * 31.0 + uTime * 0.38 - wuvX * 9.0) +
-            0.09 * sin(vUv.y * 57.0 - uTime * 1.1 + wuvX * 13.0);
-          float mistDensity = smoothstep(0.22, 0.72, mistWave);
-          float mistBreak = 0.36 + mistDensity * 0.64;
-          // Danger shreds the veil: torn holes open in the mist before the
-          // corridor is lost entirely.
-          float shred = 0.5 + 0.5 * sin(vUv.y * 121.0 - uTime * 23.0 + vUv.x * 29.0) *
-            sin(vUv.y * 47.0 + uTime * 9.0);
-          mistBreak *= 1.0 - max(distress * 0.6, stormDeep) * (0.28 + 0.5 * shred);
-          float scan = step(0.78, fract(vUv.y * 22.0 - uTime * 0.8));
-          vec3 nightMist = mix(vec3(1.0), vec3(1.42, 1.38, 1.25), uNightBlend);
-          vec3 panelColor = mix(uFlightDeep, uFlight, 0.34 + panelCell * 0.12) * nightMist;
-          vec3 edgeColor = uFlight * nightMist;
-          vec3 flowColor = uFlight * nightMist;
-          vec3 color = panelColor;
-          color = mix(color, edgeColor, edgeBand * (0.72 + farBoost * 0.16));
-          color = mix(color, flowColor, flow * (0.76 + farBoost * 0.14));
-          color = mix(color, uInk, inkEdge * (0.72 + farBoost * 0.12));
-          float brakeInk = turnZone * (0.32 + packet * 0.14);
-          float turnTint = min(uTurnTintMax, brakeInk * 0.34 + uTurn * turnZone * 0.06);
-          color = mix(color, uTurnColor, turnTint);
-          color *= uEmissiveFloor;
-          float stormWarn = distress * (0.55 + 0.45 * sin(uTime * 16.0)) *
-            (0.16 + 0.62 * (edgeBand + inkEdge)) +
-            stormDeep * 0.3 * (0.5 + 0.5 * sin(uTime * 20.0));
-          color = mix(color, uWarnColor, clamp(uWarn + stormWarn, 0.0, 1.0));
-          float ready = uReady * step(0.5, fract(uTime * 4.0));
-          float virtualPanel = (1.0 - inkEdge) *
-            (uPanelAlpha * mix(0.76, 1.0, panelCell) + scan * uPanelBeatAlpha + farBoost * 0.04) * 0.12;
-          float centerVeil = (1.0 - smoothstep(0.08, 0.48, abs(wuvX - 0.5))) * mistBreak;
-          float alpha = virtualPanel * mistBreak + centerVeil * uCenterAlpha * 0.2 +
-            edgeBand * (uEdgeAlpha * 0.58 + farBoost * 0.1) +
-            inkEdge * (0.3 + farBoost * 0.08) +
-            flow * (uFlowAlpha + farBoost * 0.14 + ready * 0.08);
-          alpha += turnZone * (0.055 + packet * 0.05);
-          alpha *= 1.0 - max(distress * 0.24, stormDeep * 0.42) *
-            (0.5 + 0.5 * sin(uTime * 21.0 + vUv.y * 55.0));
-
-          float recoveryT = smoothstep(uGateF, 1.0, vUv.y);
-          float recoverySide = abs(vUv.x - 0.5);
-          float recoveryHalf = mix(0.48, 0.14, recoveryT);
-          float recoveryNorm = recoverySide / max(0.001, recoveryHalf);
-          float recoveryPixel = uvPixel / max(0.15, recoveryHalf * 2.0);
-          float recoveryInkWidth = max(0.024, recoveryPixel * 1.05);
-          float recoveryEdgeWidth = max(0.09, recoveryPixel * 2.2);
-          float recoveryInk = smoothstep(1.0 - recoveryInkWidth, 1.0, recoveryNorm) *
-            (1.0 - smoothstep(1.0, 1.0 + recoveryInkWidth, recoveryNorm));
-          float recoveryEdge = smoothstep(1.0 - recoveryEdgeWidth, 1.0 - recoveryInkWidth * 0.5,
-            recoveryNorm) * (1.0 - recoveryInk * 0.8);
-          float recoveryVeil = (1.0 - smoothstep(0.78, 1.02, recoveryNorm)) * mistBreak;
-          float recoveryCenter = (1.0 - smoothstep(0.08, 0.7, recoveryNorm)) * mistBreak;
-          float recoveryFlowWidth = max(0.022, uvPixel * 1.2);
-          float recoveryFlow = (1.0 - smoothstep(recoveryFlowWidth * 0.35, recoveryFlowWidth,
-            abs(recoverySide - recoveryHalf * 0.3))) * (0.2 + packet * 0.8);
-          float recoveryAlpha = recoveryVeil *
-            (uPanelAlpha * mix(0.78, 1.0, panelCell) + farBoost * 0.04) * 0.12 +
-            recoveryCenter * uCenterAlpha * 0.2 +
-            recoveryEdge * (uEdgeAlpha * 0.58 + farBoost * 0.1) +
-            recoveryInk * (0.3 + farBoost * 0.08) +
-            recoveryFlow * (uFlowAlpha * 0.9 + farBoost * 0.14);
-          recoveryAlpha = min(recoveryAlpha, 0.82);
-          float recoveryStart = max(uGateF - 0.003, uRecoveryProgress - 0.035);
-          float recoveryVisibleHard = step(recoveryStart, vUv.y);
-          float recoveryVisible = smoothstep(recoveryStart, min(1.0, recoveryStart + 0.035), vUv.y);
-          // Keep the ownership edge available for deterministic diagnostics,
-          // while the rendered mist eases in across the first few metres.
-          recoveryVisible = mix(recoveryVisibleHard, recoveryVisible, 0.94);
-          vec3 recoveryColor = panelColor;
-          recoveryColor = mix(recoveryColor, edgeColor, recoveryEdge * (0.72 + farBoost * 0.16));
-          recoveryColor = mix(recoveryColor, flowColor, recoveryFlow * (0.76 + farBoost * 0.14));
-          recoveryColor = mix(recoveryColor, uInk, recoveryInk * (0.72 + farBoost * 0.12));
-          float recoveryMode = step(0.001, uRecovery);
-          color = mix(color, recoveryColor, recoveryMode * recoveryVisible);
-          alpha = mix(min(alpha, 0.82), recoveryAlpha * recoveryVisible * uRecovery, recoveryMode);
-          float endpointDistance = min(vUv.y, 1.0 - vUv.y);
-          float endpointFade = smoothstep(0.0, ${FLIGHT_GUIDE_ENDPOINT_TAPER_F.toFixed(3)}, endpointDistance);
-          float endpointAlpha = mix(${FLIGHT_GUIDE_ENDPOINT_MIN_ALPHA.toFixed(2)}, 1.0, endpointFade);
-          gl_FragColor = vec4(color, min(alpha * endpointAlpha, 0.88));
-        }
-      `,
-      transparent: true,
-      depthTest: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    });
-    ribbonMat.forceSinglePass = true;
+      FLIGHT_GUIDE_ENDPOINT_TAPER_F,
+      FLIGHT_GUIDE_ENDPOINT_MIN_ALPHA,
+    );
     const ribbon = new THREE.Mesh(ribbonGeo, ribbonMat);
     ribbon.name = `${def.id}-ribbon`;
     ribbon.userData.visualStartU = visualStartU;
@@ -4515,13 +4260,7 @@ export class Course implements ICourse {
     ribbon.layers.enable(LAYER_ENERGY);
     routeGroup.add(ribbon);
 
-    const railMat = new THREE.MeshBasicMaterial({
-      color: FLIGHT_ROUTE_MARKER_COLOR,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-      toneMapped: false,
-    });
+    const railMat = createMistBridgeRailMaterial(this.tribalCtx);
     for (const side of [-1, 1]) {
       const railPoints: THREE.Vector3[] = [];
       for (let i = 0; i <= 36; i++) {
@@ -4529,57 +4268,17 @@ export class Course implements ICourse {
         const u = def.entryU + (def.exitU - def.entryU) * f;
         this.routePointAt(def.id, u, p);
         this.routeTangentAt(def.id, u, t);
-        railPoints.push(new THREE.Vector3(p.x + t.z * HALF_W * side, p.y + 0.12, p.z - t.x * HALF_W * side));
+        railPoints.push(new THREE.Vector3(p.x + t.z * HALF_W * side, p.y + 0.14, p.z - t.x * HALF_W * side));
       }
       const railCurve = new THREE.CatmullRomCurve3(railPoints, false, 'centripetal');
-      const rail = new THREE.Mesh(new THREE.TubeGeometry(railCurve, 120, 0.2, 5, false), railMat);
+      const rail = new THREE.Mesh(new THREE.TubeGeometry(railCurve, 120, 0.22, 6, false), railMat);
       rail.name = `${def.id}-rail-${side > 0 ? 'r' : 'l'}`;
       rail.renderOrder = 4;
       rail.layers.enable(LAYER_ENERGY);
       routeGroup.add(rail);
     }
 
-    // The flat mist ribbon vanishes at the chase camera's grazing angle. Two
-    // soft curtains hang from the corridor edges so the lane keeps a readable
-    // cross-section from behind; a sawtooth pulse travels toward the exit to
-    // carry direction. Static geometry, one shared material per route.
-    const curtainMat = new THREE.ShaderMaterial({
-      name: 'FlightRouteCurtain',
-      uniforms: {
-        uTime: { value: 0 },
-        uColor: { value: new THREE.Color().setHex(FLIGHT_ROUTE_MARKER_COLOR, THREE.NoColorSpace) },
-        uNightBlend: { value: 0 },
-      },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform float uTime;
-        uniform vec3 uColor;
-        uniform float uNightBlend;
-        varying vec2 vUv;
-        void main() {
-          float vFade = smoothstep(0.0, 0.06, vUv.y) * (1.0 - smoothstep(0.12, 1.0, vUv.y));
-          float endFade = smoothstep(0.0, 0.045, vUv.x) * (1.0 - smoothstep(0.955, 1.0, vUv.x));
-          float pulse = pow(fract(vUv.x * 16.0 - uTime * 1.35), 1.7);
-          float filament = 0.72 + 0.28 * sin(vUv.y * 24.0 + vUv.x * 34.0 - uTime * 2.1);
-          float alpha = vFade * endFade * filament * (0.1 + pulse * 0.24);
-          alpha *= mix(1.0, 1.45, uNightBlend);
-          vec3 col = uColor * mix(1.0, 1.35, uNightBlend);
-          gl_FragColor = vec4(col, alpha);
-        }
-      `,
-      transparent: true,
-      depthTest: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    });
-    curtainMat.forceSinglePass = true;
+    const curtainMat = createMistBridgeCurtainMaterial(this.tribalCtx, FLIGHT_ROUTE_MARKER_COLOR);
     for (const side of [-1, 1]) {
       const cpos = new Float32Array((SEG + 1) * 2 * 3);
       const cuv = new Float32Array((SEG + 1) * 2 * 2);
@@ -4598,10 +4297,10 @@ export class Course implements ICourse {
         const edge = HALF_W * endpointWidth * side;
         const o = i * 6;
         cpos[o] = p.x + rx * edge;
-        cpos[o + 1] = p.y + 0.3;
+        cpos[o + 1] = p.y + 0.35;
         cpos[o + 2] = p.z + rz * edge;
         cpos[o + 3] = p.x + rx * edge;
-        cpos[o + 4] = p.y - 2.1;
+        cpos[o + 4] = p.y - 2.35;
         cpos[o + 5] = p.z + rz * edge;
         const q = i * 4;
         cuv[q] = f;
@@ -4630,53 +4329,9 @@ export class Course implements ICourse {
       routeGroup.add(curtain);
     }
 
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: FLIGHT_ROUTE_MARKER_COLOR,
-      transparent: true,
-      opacity: 1,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: PALETTE.foam,
-      transparent: true,
-      opacity: 0.95,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    const lockMat = new THREE.MeshBasicMaterial({
-      map: makeFlightLockTexture(),
-      color: PALETTE.foam,
-      transparent: true,
-      opacity: 0.9,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    });
-    const lockBeamMat = new THREE.MeshBasicMaterial({
-      color: PALETTE.uiWarn,
-      transparent: true,
-      opacity: 0.9,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    const anchorMat = new THREE.MeshBasicMaterial({
-      color: PALETTE.ink,
-      transparent: true,
-      opacity: 0.76,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    });
-    const spineMat = new THREE.MeshBasicMaterial({ color: PALETTE.ink, toneMapped: false });
-    const pillarGeo = new THREE.CylinderGeometry(1, 1.2, 1, 10);
-    const corePillarGeo = new THREE.CylinderGeometry(1, 1, 1, 8);
-    const beamGeo = new THREE.BoxGeometry(1, 1, 1);
+    const ringMat = createMistBridgeRailMaterial(this.tribalCtx);
     const forward = new THREE.Vector3(0, 0, 1);
     const tangent3 = new THREE.Vector3();
-    // Controlled flight follows the live water surface, while these authored
-    // gates are world-static. A 1.8m vertical radius absorbs wave elevation
-    // without allowing a surface boat (roughly y <= 1.2m) through.
     const gates: FlightGate[] = [];
     const gateHalfHeight = 1.9;
     for (let i = 0; i < def.gateUs.length; i++) {
@@ -4685,50 +4340,17 @@ export class Course implements ICourse {
       runtimeTangentAt(runtime, u, tangent3).normalize();
       const normal = new THREE.Vector3(tangent3.x, 0, tangent3.z).normalize();
       const right = new THREE.Vector3(normal.z, 0, -normal.x);
-      const gateGroup = new THREE.Group();
-      gateGroup.name = `${def.id}-gate-${i + 1}`;
+      const builtGate = buildMetkayinaFlightGate(
+        def.passHalfWidth,
+        gateHalfHeight,
+        this.tribalAssets,
+        `${def.id}-gate-${i + 1}`,
+      );
+      const gateGroup = builtGate.group;
       gateGroup.position.copy(center);
       gateGroup.quaternion.setFromUnitVectors(forward, tangent3);
-      const pillarHeight = gateHalfHeight * 2 + 1.8;
-      const corePillars: THREE.Mesh[] = [];
-      for (const side of [-1, 1]) {
-        const spine = new THREE.Mesh(beamGeo, spineMat);
-        spine.position.set(side * (def.passHalfWidth + 0.42), 0, 0.18);
-        spine.scale.set(0.8, pillarHeight * 1.08, 0.28);
-        const outer = new THREE.Mesh(pillarGeo, ringMat);
-        outer.position.set(side * (def.passHalfWidth + 0.52), 0, 0);
-        outer.scale.set(0.5, pillarHeight, 0.5);
-        const core = new THREE.Mesh(corePillarGeo, coreMat);
-        corePillars.push(core);
-        core.position.copy(outer.position);
-        core.scale.set(0.24, pillarHeight * 1.04, 0.24);
-        gateGroup.add(spine, outer, core);
-      }
-      const beamSpine = new THREE.Mesh(beamGeo, spineMat);
-      beamSpine.position.y = gateHalfHeight + 0.62;
-      beamSpine.position.z = 0.2;
-      beamSpine.scale.set(def.passHalfWidth * 2 + 1.85, 0.62, 0.28);
-      const beam = new THREE.Mesh(beamGeo, ringMat);
-      beam.position.y = gateHalfHeight + 0.55;
-      beam.scale.set(def.gateHalfWidth * 2 + 1, 0.34, 0.42);
-      const beamCore = new THREE.Mesh(beamGeo, coreMat);
-      beamCore.position.copy(beam.position);
-      beamCore.scale.set(def.gateHalfWidth * 2 + 0.4, 0.1, 0.16);
-      const anchor = new THREE.Mesh(
-        new THREE.RingGeometry(def.passHalfWidth + 1.2, def.passHalfWidth + 1.62, 32),
-        anchorMat,
-      );
-      anchor.position.z = 0.42;
-      gateGroup.add(beamSpine, beam, beamCore, anchor);
-      gateGroup.traverse((o) => o.layers.enable(LAYER_ENERGY));
-      beamCore.layers.disable(LAYER_ENERGY);
-      for (const core of corePillars) core.layers.disable(LAYER_ENERGY);
-      beamSpine.layers.disable(LAYER_ENERGY);
-      anchor.layers.disable(LAYER_ENERGY);
-      gateGroup.traverse((o) => {
-        if (o instanceof THREE.Mesh && o.material === spineMat) o.layers.disable(LAYER_ENERGY);
-      });
-      gateGroup.renderOrder = 5;
+      addOutline(gateGroup, { width: 0.6 });
+      markInk(gateGroup);
       routeGroup.add(gateGroup);
       gates.push({
         u,
@@ -4742,7 +4364,8 @@ export class Course implements ICourse {
         deploy: 0,
         group: gateGroup,
         pulse: 0,
-        anchor,
+        anchor: builtGate.anchor,
+        materials: builtGate.materials,
         cleared: false,
       });
     }
@@ -4927,7 +4550,7 @@ export class Course implements ICourse {
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     const uniforms = createSurfaceGuideUniforms();
-    const mat = buildRibbonMaterial(uniforms);
+    const mat = buildRibbonMaterial(this.tribalCtx, uniforms);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = 'racing-line';
     mesh.frustumCulled = false; // spans the whole course
@@ -5013,24 +4636,7 @@ export class Course implements ICourse {
   // -------------------------------------------------------------- gates ----
 
   private buildGates(): void {
-    const stripeTex = makeStripeTexture();
-    const bodyMat = makeStripeToon(stripeTex);
-    // committed accent: orange cap matching the body's accent band — no more
-    // random green wizard hats fighting the racing line
-    const coneMat = createToonMaterial({
-      color: PALETTE.hullReef,
-      emissive: PALETTE.hullReef,
-      emissiveIntensity: 0.5,
-    });
-    this.checkpointConeMat = coneMat;
-    // float collar: deep ink-blue (ink lightened 70% toward waterDeep) —
-    // the old near-black read as a void disc / distant black lump
-    const floatBlue = new THREE.Color()
-      .setHex(PALETTE.ink, THREE.NoColorSpace)
-      .lerp(new THREE.Color().setHex(PALETTE.waterDeep, THREE.NoColorSpace), 0.7)
-      .getHex();
-    const floatMat = createToonMaterial({ color: floatBlue });
-    // scalloped foam collar at the waterline, seats the buoy on the surface
+    // Scalloped foam collar at the waterline seats the Metkayina totem buoy on swells.
     const foamRingMat = createToonMaterial({
       color: PALETTE.foam,
       emissive: PALETTE.foam,
@@ -5038,12 +4644,6 @@ export class Course implements ICourse {
     });
     foamRingMat.side = THREE.DoubleSide;
     this.checkpointFoamRingMat = foamRingMat;
-
-    // Keep the proven striped checkpoint silhouette; the duck is the only comedy layer.
-    const floatGeo = new THREE.TorusGeometry(0.88, 0.3, 10, 20);
-    floatGeo.rotateX(Math.PI / 2);
-    const bodyGeo = new THREE.CylinderGeometry(0.75, 0.85, 1.9, 14);
-    const coneGeo = new THREE.ConeGeometry(0.66, 0.85, 14);
     const foamRingGeo = makeFoamRingGeometry();
 
     const duckYellowMat = createToonMaterial({
@@ -5107,24 +4707,16 @@ export class Course implements ICourse {
     };
 
     const makeBuoy = (): { group: THREE.Group; balloon: THREE.Group } => {
-      const g = new THREE.Group();
-      const f = new THREE.Mesh(floatGeo, floatMat);
-      f.position.y = 0.35;
-      const b = new THREE.Mesh(bodyGeo, bodyMat);
-      b.position.y = 1.55;
-      const c = new THREE.Mesh(coneGeo, coneMat);
-      c.position.y = 2.93;
-      const ring = new THREE.Mesh(foamRingGeo, foamRingMat);
-      ring.position.y = 0.1;
-      ring.userData.noOutline = true;
+      const g = buildMetkayinaBuoyVisual(this.tribalAssets, foamRingGeo, foamRingMat);
+      const ring = g.children.find((child) => child.userData?.isBuoyFoamRing);
 
       const balloon = makeDuckBalloon();
       balloon.position.y = BALLOON_IDLE_Y;
-      g.add(f, b, c, ring, balloon);
+      g.add(balloon);
 
-      addOutline(g, { width: 0.75 });
+      addOutline(g, { width: 0.70 });
       markInk(g);
-      ring.layers.disable(LAYER_INK);
+      if (ring) ring.layers.disable(LAYER_INK);
       return { group: g, balloon };
     };
 
@@ -5274,6 +4866,8 @@ export class Course implements ICourse {
     bannerBack.position.set(0, 8.92, 0);
     gantry.add(bannerFront, bannerBack);
 
+    const tribalSails = buildStartGantryTribalAccents(gantry, this.tribalAssets);
+    for (const sm of tribalSails) this.startPennantMats.push(sm);
     addOutline(gantry);
     markInk(gantry);
     gantry.position.set(p.x, 0, p.z);
@@ -5302,59 +4896,8 @@ export class Course implements ICourse {
     });
   }
 
-  /** Gold energy columns that remain dormant until all seven routes are cleared. */
+  /** Gold-aqua Pandora Spirit-Sanctum remaining dormant until all seven routes are cleared. */
   private buildFinalStation(gantry: THREE.Group): void {
-    const station = new THREE.Group();
-    station.name = 'final-station';
-    station.visible = false;
-    const makeEnergyMaterial = (color: number, opacity: number): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const addEnergy = (mesh: THREE.Mesh, opacity: number): void => {
-      mesh.userData.noOutline = true;
-      mesh.userData.finalBaseOpacity = opacity;
-      mesh.layers.enable(LAYER_ENERGY);
-      station.add(mesh);
-    };
-    const coreGeo = new THREE.CylinderGeometry(0.32, 0.58, 11.5, 12, 1, true);
-    const glowGeo = new THREE.CylinderGeometry(0.9, 1.22, 12.5, 12, 1, true);
-    for (const side of [-1, 1]) {
-      const glow = new THREE.Mesh(glowGeo, makeEnergyMaterial(PALETTE.sunFlare, 0.24));
-      glow.position.set(side * 7.15, 6.1, 0);
-      addEnergy(glow, 0.24);
-      const core = new THREE.Mesh(coreGeo, makeEnergyMaterial(PALETTE.sunCore, 0.88));
-      core.position.set(side * 7.15, 6, 0);
-      addEnergy(core, 0.88);
-      for (let i = 0; i < 8; i++) {
-        const particle = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.14 + (i % 3) * 0.04, 0),
-          makeEnergyMaterial(i % 2 ? PALETTE.sunCore : PALETTE.sunFlare, 0.72),
-        );
-        particle.position.x = side * (6.7 + (i % 4) * 0.28);
-        particle.userData.finalParticle = i + (side > 0 ? 8 : 0);
-        addEnergy(particle, 0.72);
-      }
-    }
-    const crown = new THREE.Mesh(
-      new THREE.TorusGeometry(5.8, 0.2, 8, 36),
-      makeEnergyMaterial(PALETTE.sunCore, 0.72),
-    );
-    crown.position.y = 8.6;
-    crown.scale.set(1.22, 0.66, 1);
-    addEnergy(crown, 0.72);
-    const beam = new THREE.Mesh(
-      new THREE.BoxGeometry(13.8, 0.16, 0.2),
-      makeEnergyMaterial(PALETTE.sunFlare, 0.62),
-    );
-    beam.position.y = 9.1;
-    addEnergy(beam, 0.62);
-    station.traverse((object) => object.layers.enable(LAYER_ENERGY));
-    gantry.add(station);
-    this.finalStation = station;
+    this.finalStation = buildMetkayinaFinalSanctum(this.tribalCtx, gantry);
   }
 }

@@ -1,14 +1,20 @@
 # Board Race 开发交接
 
-- **基准提交**: `98010e0`（`main`）
-- **当前工作包**: 赛艇 3D 车手人体/头盔/着色器/动力学重塑（去积木化、无五官封闭头盔）
+- **当前工作包**: 四原型流体水花重构 + Avatar Metkayina 水上部族雾桥与全赛道门美学升级
 
 ## 已完成与实测结果
-- **PBR-cel 涂装与虹膜镜片着色器**：[`src/cel/toonMaterial.ts`](../src/cel/toonMaterial.ts) 导出共享环境 uniform；[`src/game/riderMaterial.ts`](../src/game/riderMaterial.ts) 实现全员共享的单材质衣料/盔壳（光滑半兰伯特 + GGX + 清漆 + 湿润 + 水下焦散 + `fwidth()` 锐利 V 字标与 2×2 碳纤编织）与全景虹膜反射镜片。
-- **连续解剖学人体与 11 环风洞头盔**：[`src/game/riderMesh.ts`](../src/game/riderMesh.ts) 移除所有方块/独立球体与 `noInk`，改为 6 角色差异体格的连续索引放样体（躯干驼峰护颈、一体肩臂前臂收窄握把曲指、大腿膝盖小腿与流线短靴）；[`src/game/helmet.ts`](../src/game/helmet.ts) 升级为 11 环颌线坡度头盔与贴合镜片。
-- **活人动力学与轮廓平衡**：[`src/game/rider.ts`](../src/game/rider.ts) 新增过弯骨盆内挂与上身进弯转向、垂荡吸波膝髋缓冲（基于 `boat.position.y` 差分）、高速气动伏低、全速域错相呼吸微动与脚踝踩踏补偿；反壳描边收敛至 `0.48`。
-- **实测验证**：`tsc --noEmit && npm run build`（121 模块，497ms）、`npm run verify:rider`（全 6 位车手桌面/移动多视口 `rider diagnostic: OK`）、`npm run verify:team`、`npm run verify:smoke`（`calls=740`, `triangles=244506`, `frameMs=9.66ms`）与 Windows Edge D3D11 WebGL2 全部 11 张近景/追尾截图目检通过（`0` Errors，`raceStraight frameMs=9.71ms`）。
+- **四原型流体水花与入水潜隐 (`Phase 5`)**：[`src/water/spray.ts`](../src/water/spray.ts)、[`src/game/boat.ts`](../src/game/boat.ts) 与 [`src/contracts.ts`](../src/contracts.ts) 将原有硬水滴重构为接入 `OceanField` `uTN`（6 阶 fBm + 3 阶 Worley）的四类流体原型（海雾 `KIND_MIST`、撕裂水鞭 `KIND_STREAK`、水珠 `KIND_BEAD`、各向异性拉伸扇形水羽 `KIND_PLUME`），并实现双向船舷水花、随转弯强度削浪起扇、贴波沸腾圈着水体积，以及 `setSubmersion()` 水下切镜隐没。
+- **Metkayina 水上部族全赛道重构 (`Phase 6`)**：新增 [`src/game/tribalCourseArt.ts`](../src/game/tribalCourseArt.ts) 并在 [`src/game/course.ts`](../src/game/course.ts) 与 [`src/main.ts`](../src/main.ts) 接入 `setOceanField()` 与 `warmup()`，完成：
+  - 起点龙门顶部镂空鲸骨皇冠拱、中心灵珠、双侧浮木底座护套与迎风丝绸长帆（0 新增 `CanvasTexture`，保持 `START_GANTRY_PILLAR_RADIUS_M = 2.1`）；
+  - 漂流木藤筏+贝壳灯笼海礁浮标（完整保留鸭子气球、描边及 `BUOY_HIT_RADIUS = 2.2`）；
+  - Pandora 灵流雾桥（`uTN` + `uTCau` 焦散丝 + 有机双波流 + 贴波垂丝水幕帘 + 柔和生物藤脉栏杆）；
+  - 7 组飞跃圣礁拱门（曲线浮木主柱、鲸骨穹顶肋条、背光 Reef-Silk 长幡与细分曼陀罗准星环）；
+  - 终点 `final-station` 青金双螺旋能量柱、贴波焦散祭环与 28 枚飘升 `Atokirina` 灵种粒；
+  - 同步清理 `course.ts` 遗留废弃浮标纹理与材质死代码（`makeStripeTexture`、`makeFlightLockTexture`、`makeStripeToon`、`checkpointConeMat`）。
+- **实测验证**：
+  - `npx tsc --noEmit && npm run build` 0 报错通过（`122` 模块，`585ms`）；
+  - `npm run verify:smoke`（`desktop frameMs=11.41ms`, `mobile frameMs=8.90ms`, 全部 finale/honors/surface honor 断言通过）、`npm run verify:collision`、`npm run verify:team` 全量 `exit 0`；
+  - Windows Edge NVIDIA GTX 1050 Ti（D3D11 WebGL2）全 11 个场景 + live 实跑截图实拍目检通过（`renderMs` 2.64ms–6.06ms，0 `pageerror` / 0 有效 Shader 告警）。
 
 ## 遗留风险与唯一后续
-- 浏览器测试仍为 WSL Chromium/SwiftShader 与 Windows Edge 硬件渲染，**实体手机（OnePlus 15 Chrome / iOS Safari）实机帧率、安全区、触控热区与发热表现**仍为 `pending`。
-- 下一步：真机发布上线后在实体手机核对近景车手渲染清晰度与全程满帧表现。
+- 浏览器自动化仍基于 WSL Chromium/SwiftShader 与 Windows Edge 桌面硬件 GPU，**实体手机（OnePlus 15 Chrome / iOS Safari）实机帧率、安全区与长时发热**待实机线上回归确认。
