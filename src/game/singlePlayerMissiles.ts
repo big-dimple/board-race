@@ -1,109 +1,18 @@
 import * as THREE from 'three';
 import type { IBoat, RacerState, ICourse } from '../contracts';
+import type { OceanField } from '../water/oceanField';
 import type { ReplayMissileSnapshot } from './duoInteraction';
 import { CHECKPOINT_US } from './course';
 import { TacticalReticle } from './tacticalReticle';
+import {
+  createMissileArtContext,
+  buildHypersonicInterceptor,
+  MissileContrail,
+  type MissileArtContext,
+  type BuiltMissileVisual,
+} from './missileArt';
 
 const TOTAL_LIFETIME = 4.2;
-
-// Reuse materials and geometries for the missile
-const domBodyMat = new THREE.MeshBasicMaterial({ color: 0x283038, toneMapped: false });
-const domNoseMat = new THREE.MeshBasicMaterial({ color: 0x181e22, toneMapped: false });
-const domSeekerMat = new THREE.MeshBasicMaterial({ color: 0xff1e00, toneMapped: false });
-const domFinMat = new THREE.MeshBasicMaterial({ color: 0x1e242a, toneMapped: false });
-const domTipMat = new THREE.MeshBasicMaterial({ color: 0xff3300, toneMapped: false });
-const domBandMat = new THREE.MeshBasicMaterial({ color: 0xffaa00, toneMapped: false });
-const domBlackBandMat = new THREE.MeshBasicMaterial({ color: 0x0a0c0e, toneMapped: false });
-const domMachMat = new THREE.MeshBasicMaterial({ color: 0xff8800, transparent: true, opacity: 0.85, toneMapped: false });
-const domNozzleMat = new THREE.MeshBasicMaterial({ color: 0x111315, toneMapped: false });
-
-const flameCoreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.98, toneMapped: false });
-const flameMat = new THREE.MeshBasicMaterial({ color: 0xff4500, transparent: true, opacity: 0.92, toneMapped: false });
-const flameOuterMat = new THREE.MeshBasicMaterial({ color: 0xff9100, transparent: true, opacity: 0.78, toneMapped: false });
-
-const domBodyGeo = new THREE.CylinderGeometry(0.42, 0.42, 5.2, 14);
-domBodyGeo.rotateX(Math.PI / 2);
-const domWarheadGeo = new THREE.ConeGeometry(0.42, 2.2, 14);
-domWarheadGeo.rotateX(Math.PI / 2);
-const domSeekerGeo = new THREE.SphereGeometry(0.16, 10, 10);
-const domBandGeo = new THREE.CylinderGeometry(0.428, 0.428, 0.28, 14);
-domBandGeo.rotateX(Math.PI / 2);
-const domBlackBandGeo = new THREE.CylinderGeometry(0.43, 0.43, 0.14, 14);
-domBlackBandGeo.rotateX(Math.PI / 2);
-const domCanardGeo = new THREE.BoxGeometry(0.05, 0.58, 0.72);
-const domFinGeo = new THREE.BoxGeometry(0.06, 1.45, 1.15);
-const domFinTipGeo = new THREE.BoxGeometry(0.065, 0.32, 0.32);
-const domMachRingGeo = new THREE.TorusGeometry(0.55, 0.045, 6, 16);
-const domNozzleGeo = new THREE.CylinderGeometry(0.28, 0.38, 0.75, 12);
-domNozzleGeo.rotateX(Math.PI / 2);
-
-const flameCoreGeo = new THREE.ConeGeometry(0.24, 2.8, 8);
-flameCoreGeo.rotateX(-Math.PI / 2);
-const flameGeo = new THREE.ConeGeometry(0.45, 4.4, 8);
-flameGeo.rotateX(-Math.PI / 2);
-const flameOuterGeo = new THREE.ConeGeometry(0.65, 5.8, 8);
-flameOuterGeo.rotateX(-Math.PI / 2);
-
-function buildDominatorModel() {
-  const g = new THREE.Group();
-  g.name = 'sp-missile';
-  g.userData.noInk = true;
-  g.userData.noOutline = true;
-
-  const fuselage = new THREE.Mesh(domBodyGeo, domBodyMat);
-  const warhead = new THREE.Mesh(domWarheadGeo, domNoseMat);
-  warhead.position.z = 3.4;
-  const seeker = new THREE.Mesh(domSeekerGeo, domSeekerMat);
-  seeker.position.z = 4.5;
-  const bandYellow1 = new THREE.Mesh(domBandGeo, domBandMat);
-  bandYellow1.position.z = 1.8;
-  const bandBlack1 = new THREE.Mesh(domBlackBandGeo, domBlackBandMat);
-  bandBlack1.position.z = 1.8;
-  const bandYellow2 = new THREE.Mesh(domBandGeo, domBandMat);
-  bandYellow2.position.z = -0.6;
-  const nozzle = new THREE.Mesh(domNozzleGeo, domNozzleMat);
-  nozzle.position.z = -2.85;
-
-  for (let c = 0; c < 4; c++) {
-    const canard = new THREE.Mesh(domCanardGeo, domFinMat);
-    canard.position.z = 1.25;
-    canard.rotation.z = (c * Math.PI) / 2;
-    if (c % 2 === 0) canard.position.y = (c === 0 ? 0.52 : -0.52);
-    else canard.position.x = (c === 1 ? 0.52 : -0.52);
-    g.add(canard);
-  }
-
-  for (let f = 0; f < 4; f++) {
-    const fin = new THREE.Mesh(domFinGeo, domFinMat);
-    fin.position.z = -2.15;
-    fin.rotation.z = (f * Math.PI) / 2;
-    if (f % 2 === 0) fin.position.y = (f === 0 ? 0.88 : -0.88);
-    else fin.position.x = (f === 1 ? 0.88 : -0.88);
-    const tip = new THREE.Mesh(domFinTipGeo, domTipMat);
-    tip.position.z = -2.15;
-    tip.rotation.z = (f * Math.PI) / 2;
-    if (f % 2 === 0) tip.position.y = (f === 0 ? 1.55 : -1.55);
-    else tip.position.x = (f === 1 ? 1.55 : -1.55);
-    g.add(fin, tip);
-  }
-
-  g.add(fuselage, warhead, seeker, bandYellow1, bandBlack1, bandYellow2, nozzle);
-
-  const flameCoreMesh = new THREE.Mesh(flameCoreGeo, flameCoreMat);
-  flameCoreMesh.position.z = -4.1;
-  const flameMesh = new THREE.Mesh(flameGeo, flameMat);
-  flameMesh.position.z = -4.9;
-  const flameOuterMesh = new THREE.Mesh(flameOuterGeo, flameOuterMat);
-  flameOuterMesh.position.z = -5.6;
-  const machRing1 = new THREE.Mesh(domMachRingGeo, domMachMat);
-  machRing1.position.z = -3.6;
-  const machRing2 = new THREE.Mesh(domMachRingGeo, domMachMat);
-  machRing2.position.z = -4.6;
-  machRing2.scale.set(1.25, 1.25, 1.25);
-  g.add(flameCoreMesh, flameMesh, flameOuterMesh, machRing1, machRing2);
-
-  return g;
-}
 
 export type MissileAudioKind = 'launch' | 'lock' | 'tracking' | 'impact' | 'near-miss';
 
@@ -124,6 +33,10 @@ export interface SinglePlayerMissileTelemetry {
 
 export class SinglePlayerMissilesSystem {
   public readonly object: THREE.Group;
+  private readonly artCtx: MissileArtContext;
+  private readonly contrail: MissileContrail;
+  private builtVisual!: BuiltMissileVisual;
+  private elapsedClock = 0;
   private course: ICourse;
   private scanTimers: { racerId: number; gateIndex: number; timer: number }[] = [];
   private activeMissile: {
@@ -155,8 +68,20 @@ export class SinglePlayerMissilesSystem {
   private readonly newUp = new THREE.Vector3();
   private readonly basis = new THREE.Matrix4();
 
+  public setOceanField(field: OceanField): void {
+    this.artCtx.setOceanField(field);
+  }
+
+  public setTimeOfDay(nightBlend: number): void {
+    this.artCtx.setTimeOfDay(nightBlend);
+  }
+
   /** Upload the hidden launch/lock geometry before play, not on first lock. */
   public warmup(renderer: THREE.WebGLRenderer): void {
+    const contrailGeo = this.contrail.mesh.geometry;
+    const prevStart = contrailGeo.drawRange.start;
+    const prevCount = contrailGeo.drawRange.count;
+    contrailGeo.setDrawRange(0, 6);
     const scene = new THREE.Scene();
     const preview = this.object.clone(true);
     preview.traverse((child) => { child.visible = true; child.frustumCulled = false; });
@@ -169,6 +94,7 @@ export class SinglePlayerMissilesSystem {
       renderer.setRenderTarget(target);
       renderer.render(scene, this.fallbackCamera);
     } finally {
+      contrailGeo.setDrawRange(prevStart, prevCount);
       renderer.setRenderTarget(previous);
       target.dispose();
     }
@@ -204,9 +130,14 @@ export class SinglePlayerMissilesSystem {
     this.onBlast = onBlast;
     this.onPlayerTargeted = onPlayerTargeted;
 
-    const mesh = buildDominatorModel();
+    this.artCtx = createMissileArtContext();
+    this.builtVisual = buildHypersonicInterceptor(this.artCtx, true);
+    const mesh = this.builtVisual.group;
     mesh.visible = false;
     this.object.add(mesh);
+
+    this.contrail = new MissileContrail(this.artCtx);
+    this.object.add(this.contrail.mesh);
 
     const tacticalReticle = new TacticalReticle(true);
     this.object.add(tacticalReticle.object);
@@ -299,6 +230,12 @@ export class SinglePlayerMissilesSystem {
   }
 
   public update(dt: number, racers: readonly RacerState[], boats: readonly IBoat[], camera?: THREE.Camera, present = true): void {
+    this.elapsedClock += dt;
+    const lockPhase = this.activeMissile?.active
+      ? (this.telemetry.isEvadeWindow ? 1.0 : this.activeMissile.locked ? 0.55 : 0.18)
+      : 0.15;
+    this.artCtx.update(this.elapsedClock, lockPhase);
+    this.contrail.updateFade(dt);
     for (let i = this.scanTimers.length - 1; i >= 0; i--) {
       const scan = this.scanTimers[i];
       scan.timer -= dt;
@@ -352,6 +289,7 @@ export class SinglePlayerMissilesSystem {
 
     m.mesh.visible = true;
     m.mesh.position.set(m.x, m.y, m.z);
+    this.contrail.reset();
 
     // Broadcast missile launch sound across the scene whenever a missile is fired
     this.onMissileAudio('launch', m.x, m.z);
@@ -397,7 +335,7 @@ export class SinglePlayerMissilesSystem {
       m.locked = true;
       m.tacticalReticle.setVisible(true);
       if (m.isPlayer) {
-        this.hudNotice('大事不妙！入弯漂移 · 浪花诱爆', '飞弹锁定', 'missile-lock');
+        this.hudNotice('立即入弯漂移或凌空诱爆', '飞弹锁定', 'missile-lock');
         this.onMissileAudio('lock');
       }
     }
@@ -448,6 +386,14 @@ export class SinglePlayerMissilesSystem {
     this.newUp.crossVectors(dir, this.right).normalize();
     this.basis.makeBasis(this.right, this.newUp, dir);
     m.mesh.quaternion.setFromRotationMatrix(this.basis);
+    this.contrail.push(dt, m.x - dir.x * 3.1, m.y - dir.y * 3.1, m.z - dir.z * 3.1);
+    if (this.builtVisual.flame && this.builtVisual.machRing1 && this.builtVisual.machRing2) {
+      const p = Math.sin(this.elapsedClock * 38);
+      this.builtVisual.flame.scale.set(1 + p * 0.14, 1 - p * 0.14, 1.08 + Math.sin(this.elapsedClock * 52) * 0.22);
+      const mp = 1 + Math.sin(this.elapsedClock * 42) * 0.14;
+      this.builtVisual.machRing1.scale.setScalar(mp);
+      this.builtVisual.machRing2.scale.setScalar(mp * 1.25);
+    }
 
     // Telemetry update: 4.2s total lifecycle, final 1.2s is evade window
     this.telemetry.active = true;
@@ -484,10 +430,10 @@ export class SinglePlayerMissilesSystem {
 
       if (isAirborne) {
         if (isDrifting) {
-          if (m.isPlayer) this.hudNotice('凌空空刹切角 · 飞弹擦肩诱爆！', '👑 空刹神技 · 极限闪避！');
+          if (m.isPlayer) this.hudNotice('凌空空刹切角 · 飞弹擦肩诱爆', '空刹神技 · 极限闪避');
           targetBoat.activateTechniqueBoost();
         } else {
-          if (m.isPlayer) this.hudNotice('千钧一发凌空拔起 · 飞弹侧旁诱爆！', '🌊 凌空天轨 · 绝妙避让！');
+          if (m.isPlayer) this.hudNotice('千钧一发凌空拔起 · 飞弹侧旁诱爆', '凌空天轨 · 绝妙避让');
         }
         targetBoat.applyScudNearMiss(blastX, blastZ, impulseX, impulseZ);
         this.onBlast?.(blastX, blastZ);
@@ -496,13 +442,14 @@ export class SinglePlayerMissilesSystem {
         m.state = 'deflected';
         m.dismissTimer = 1.1;
         m.mesh.visible = false;
+        this.contrail.beginFade();
         m.tacticalReticle.setVisible(false);
         return;
       }
 
       // 3. Counterplay on water: Drift Wake Deflection (水面漂移水幕诱爆)
       if (isDrifting && m.timer >= 2.6) {
-        if (m.isPlayer) this.hudNotice('掀起水幕诱爆飞弹 · 获得涡轮冲刺！', '👑 神技诱爆 · 极限反击！');
+        if (m.isPlayer) this.hudNotice('掀起水幕诱爆飞弹 · 涡轮冲刺激活', '神技诱爆 · 极限反击');
         targetBoat.activateTechniqueBoost();
         targetBoat.applyScudNearMiss(blastX, blastZ, impulseX, impulseZ);
         this.onBlast?.(blastX, blastZ);
@@ -511,6 +458,7 @@ export class SinglePlayerMissilesSystem {
         m.state = 'deflected';
         m.dismissTimer = 1.1;
         m.mesh.visible = false;
+        this.contrail.beginFade();
         m.tacticalReticle.setVisible(false);
         return;
       }
@@ -535,7 +483,7 @@ export class SinglePlayerMissilesSystem {
         hitTarget.applyScudHit(0, 0, 14.0);
         this.onBlast?.(hitX, hitZ);
         this.onMissileAudio('impact', hitX, hitZ);
-        if (m.isPlayer) this.hudNotice('极限走位引诱飞弹轰飞对手！', '🎯 借刀炸人 · 走位成仙！');
+        if (m.isPlayer) this.hudNotice('极限走位引诱飞弹轰飞对手', '借刀反制 · 精准引爆');
         m.state = 'deflected';
       } else {
         // Did not drift or evade on water: took direct blast
@@ -547,12 +495,14 @@ export class SinglePlayerMissilesSystem {
       }
       m.dismissTimer = 1.1;
       m.mesh.visible = false;
+      this.contrail.beginFade();
       m.tacticalReticle.setVisible(false);
     }
   }
 
   public reset(): void {
     this.scanTimers.length = 0;
+    this.contrail.reset();
     if (this.activeMissile) {
       this.activeMissile.active = false;
       this.activeMissile.mesh.visible = false;

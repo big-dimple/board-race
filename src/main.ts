@@ -293,6 +293,8 @@ oceanField.warmup(stage.renderer);
 oceanField.update(stage.renderer, 0, timeOfDayManager.blend, 0);
 spray.warmup(stage.renderer, stage.camera);
 course.warmup(stage.renderer, stage.camera);
+missileBlasts.setOceanField(oceanField);
+duoInteractions.setOceanField(oceanField);
 underwaterWorld.warmup(stage.renderer, stage.camera);
 hdrCelebration.warmup(stage.renderer);
 cinemaTypography.warmup(stage.renderer);
@@ -331,6 +333,7 @@ const singlePlayerMissiles = new SinglePlayerMissilesSystem(
   },
 );
 stage.scene.add(singlePlayerMissiles.object);
+singlePlayerMissiles.setOceanField(oceanField);
 singlePlayerMissiles.warmup(stage.renderer);
 // A night-seeded opening round (local clock or ?tod=night) lights the
 // lighthouse beams in the very first race, so their materials cannot wait
@@ -916,6 +919,9 @@ function syncEnvironmentTimeOfDay(tod = timeOfDayManager.current, blend = timeOf
   honorTargets.setTimeOfDay(tod, blend);
   lighthouse.setTimeOfDay(tod, blend);
   spray.setTimeOfDay(tod, blend);
+  singlePlayerMissiles.setTimeOfDay(blend);
+  duoInteractions.setTimeOfDay(blend);
+  missileBlasts.setTimeOfDay(blend);
   for (const w of wakes) w.setTimeOfDay(tod, blend);
   pipeline.setNightBlend(blend);
   teamLeftPipeline.setNightBlend(blend);
@@ -2255,7 +2261,7 @@ function handleDuoInteraction(event: DuoInteractionEvent): void {
     localInput.rumble(duoDevices[event.actorId], 0.5, 0.65, 52);
     localInput.rumble(duoDevices[event.targetId], 0.45, 0.5, 48);
     duoViewportHud.startTacticalMissileFeed(event.actorId, target.name);
-    hud.showTransientNotice(`🚨 战术锁定预警！${actor.name} 发射了【超音速战术巡航导弹】· 立即长按漂移！无限漂移触发 50% 规避豁免！`, '队友背刺预警', effectLane);
+    hud.showTransientNotice(`战术锁定预警 · ${actor.name} 已发射超音速导弹 · 立即漂移触发规避`, '队友背刺预警', effectLane);
     trackGameEvent('duo_interaction', { action: 'prank-launch', actor: actor.id, target: target.id });
   } else if (event.phase === 'prank-impact') {
     const hitPos = boats[event.targetId].state.position;
@@ -2270,7 +2276,7 @@ function handleDuoInteraction(event: DuoInteractionEvent): void {
     localInput.rumble(duoDevices[event.targetId], 0.95, 0.8, 85);
     localInput.rumble(duoDevices[event.actorId], 0.55, 0.8, 60);
     duoViewportHud.finishTacticalMissileFeed(event.actorId, true);
-    hud.showTransientNotice(`💥 巡航导弹精准命中！${target.name} 被冲击波轰飞升空 720° 剧烈翻滚！`, '精准打击得手', effectLane);
+    hud.showTransientNotice(`巡航导弹精准命中 · ${target.name} 被冲击波轰飞翻滚`, '精准打击得手', effectLane);
 
     const inAir = boats[event.targetId].state.flightPhase !== 'surface' || boats[event.targetId].state.airborne;
     if (inAir) {
@@ -2278,7 +2284,7 @@ function handleDuoInteraction(event: DuoInteractionEvent): void {
         'crash_climax',
         320,
         race.raceTime,
-        '💥 我挂了你也别想好过！',
+        '天网拦截 · 双雄同归于尽',
         '空中走廊遭遇核弹级背刺 · 华丽翻车同归于尽',
         '🎪 喜剧之神',
         '[ EX · 喜剧之神 ]',
@@ -2301,7 +2307,7 @@ function handleDuoInteraction(event: DuoInteractionEvent): void {
     localInput.rumble(duoDevices[event.targetId], 0.85, 0.75, 75);
     localInput.rumble(duoDevices[event.actorId], 0.45, 0.6, 50);
     duoViewportHud.finishTacticalMissileFeed(event.actorId, false);
-    hud.showTransientNotice(`💥 惊魂一刻！战术导弹紧贴侧舷炸裂 · 冲天水柱巨浪与 ${target.name} 擦肩而过！`, '极限规避脱靶', effectLane);
+    hud.showTransientNotice(`惊魂一刻 · 战术导弹紧贴 ${target.name} 侧舷爆裂脱靶`, '极限规避脱靶', effectLane);
     trackGameEvent('duo_interaction', { action: 'prank-miss', actor: actor.id, target: target.id });
   }
 }
@@ -3556,7 +3562,7 @@ function step(dt: number, _t: number, present: boolean): void {
     spray.update(frameDt, worldTime);
     feathers.update(frameDt, worldTime);
     jetTrail.update(frameDt);
-    missileBlasts.update(frameDt);
+    missileBlasts.update(frameDt, worldTime);
 
     // Each tower follows its own seat: one seat entering flight must not blank
     // the other seat's standings or block its team radio.

@@ -22,12 +22,12 @@ interface FontPreset {
 
 export const FONT_PRESETS: Record<string, FontPreset> = {
   display: {
-    family: 'Bahnschrift, "DIN Alternate", "Arial Black", "PingFang SC", "Microsoft YaHei", Arial, sans-serif',
+    family: 'Bahnschrift, "DIN Alternate", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif',
     weight: 800,
     raw: true,
   },
   displayBold: {
-    family: '"Arial Black", Impact, "DIN Alternate", "PingFang SC", "Microsoft YaHei", Arial, sans-serif',
+    family: '"PingFang SC", "Microsoft YaHei", "Bahnschrift", "DIN Alternate", "Noto Sans CJK SC", system-ui, sans-serif',
     weight: 900,
     raw: true,
   },
@@ -150,6 +150,9 @@ void main() {
   }
   a *= vF.x * uAlpha;
   vec3 c = vC.rgb;
+  // Subtle top-lit aerospace metallic sheen across glyph body
+  float cellY = clamp((vUv.y - vCell.y) / max(vCell.w - vCell.y, 0.0001), 0.0, 1.0);
+  c *= mix(0.88, 1.15, cellY);
   if (uLinear > 0.5) c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
   c *= uGain;
   o = vec4(c * a, a * vC.a);

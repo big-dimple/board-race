@@ -28,8 +28,8 @@
   100% { opacity:0; transform:translateX(calc(-50% - 22vw)); }
 }
 .race-tower-row img { width:28px; height:28px; object-fit:cover; object-position:50% 22%; background:#1e1b3a; }
-.race-tower-place { text-align:center; color:var(--racer-color); font:italic 900 13px/1 'Arial Black',Impact,sans-serif; }
-.race-tower-name { overflow:hidden; padding-left:6px; font:italic 900 12px/1 'Arial Black',Impact,sans-serif; text-overflow:ellipsis; white-space:nowrap; }
+.race-tower-place { text-align:center; color:var(--racer-color); font:800 13px/1 'Bahnschrift','DIN Alternate','PingFang SC','Microsoft YaHei',sans-serif; }
+.race-tower-name { overflow:hidden; padding-left:6px; font:800 12px/1 'PingFang SC','Microsoft YaHei',system-ui,sans-serif; text-overflow:ellipsis; white-space:nowrap; }
 .race-tower-gap { padding-right:6px; color:rgba(244,254,255,.7); font:800 9px/1 system-ui,sans-serif; text-align:right; letter-spacing:.05em; }
 .race-radio {
   --radio-color:#55e7ff;
@@ -50,9 +50,9 @@
 .race-radio.blocked { visibility:hidden; }
 .race-radio-avatar { position:relative; width:32px; height:32px; overflow:hidden; border:1px solid var(--radio-color); background:rgba(16,23,58,.96); }
 .race-radio-avatar img { width:100%; height:100%; object-fit:cover; }
-.race-radio-mark { display:grid; width:100%; height:100%; place-items:center; color:var(--radio-color); font:italic 900 15px/1 'Arial Black',Impact,sans-serif; }
+.race-radio-mark { display:grid; width:100%; height:100%; place-items:center; color:var(--radio-color); font:800 15px/1 'Bahnschrift','DIN Alternate','PingFang SC','Microsoft YaHei',sans-serif; }
 .race-radio-copy { min-width:0; }
-.race-radio-meta { margin-bottom:4px; color:var(--radio-color); font:italic 900 9px/1 'Arial Black',Impact,system-ui,sans-serif; letter-spacing:.08em; }
+.race-radio-meta { margin-bottom:4px; color:var(--radio-color); font:800 9.5px/1 'Bahnschrift','DIN Alternate','PingFang SC','Microsoft YaHei',sans-serif; letter-spacing:.08em; }
 .race-radio-body { color:#f4feff; font-size:13.5px; font-weight:700; line-height:1.38; text-wrap:pretty; }
 .race-radio-body strong { color:var(--radio-color); font-weight:900; }
 @keyframes race-radio-in { from{opacity:0;transform:translateX(-8px)} to{opacity:1;transform:none} }

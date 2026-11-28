@@ -11,164 +11,214 @@ export interface TacticalReticleUpdate {
   elapsed: number;
 }
 
+const RETICLE_VERT = /* glsl */ `
+  varying vec2 vLocal;
+  void main() {
+    vLocal = position.xz;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const OUTER_RING_FRAG = /* glsl */ `
+  uniform float uElapsed;
+  uniform float uEvade;
+  uniform float uDeflected;
+  uniform vec3 uPrimary;
+  uniform vec3 uSecondary;
+  varying vec2 vLocal;
+
+  void main() {
+    float r = length(vLocal);
+    float ang = atan(vLocal.y, vLocal.x);
+    float fw = max(fwidth(r), 0.008);
+
+    // 4 segmented outer arcs + crisp concentric range band + micro ticks
+    float sector = abs(fract(ang / 1.5707963) - 0.5) * 2.0;
+    float arcGap = smoothstep(0.08, 0.16, sector);
+
+    float ringOuter = smoothstep(3.26 - fw, 3.20, r) * smoothstep(2.96, 3.02 + fw, r);
+    float ringInner = smoothstep(2.58 - fw, 2.52, r) * smoothstep(2.40, 2.46 + fw, r);
+
+    // 36 tactical azimuth ticks between outer and inner ring
+    float tickWave = abs(fract(ang * 36.0 / 6.2831853) - 0.5) * 2.0;
+    float ticks = smoothstep(0.32, 0.56, tickWave) * smoothstep(2.60, 2.66, r) * (1.0 - smoothstep(2.92, 2.98, r));
+
+    // Rotating Doppler sweep wedge
+    float sweepAng = mod(ang - uElapsed * mix(2.6, 5.2, uEvade), 6.2831853);
+    float sweep = exp(-sweepAng * 1.35) * smoothstep(2.15, 2.30, r) * (1.0 - smoothstep(3.22, 3.30, r)) * 0.55;
+
+    float mask = max(max(ringOuter * arcGap, ringInner), ticks * 0.75) + sweep;
+    if (mask < 0.015) discard;
+
+    float alertPulse = uDeflected > 0.5 ? 1.0 : (0.82 + 0.28 * sin(uElapsed * mix(8.0, 24.0, uEvade)));
+    vec3 col = mix(uPrimary, uSecondary, ticks * 0.65 + sweep * 0.45) * alertPulse * 1.45;
+    gl_FragColor = vec4(col * 1.15, clamp(mask * 0.98, 0.0, 1.0));
+  }
+`;
+
+const INNER_IRIS_FRAG = /* glsl */ `
+  uniform float uElapsed;
+  uniform float uEvade;
+  uniform float uDeflected;
+  uniform vec3 uPrimary;
+  uniform vec3 uSecondary;
+  varying vec2 vLocal;
+
+  void main() {
+    float r = length(vLocal);
+    float ang = atan(vLocal.y, vLocal.x);
+    float fw = max(fwidth(r), 0.008);
+
+    // Octagonal diamond crosshair & converging reticle teeth
+    float oct = r * (0.92 + 0.08 * cos(ang * 4.0));
+    float diamondBand = smoothstep(1.76 - fw, 1.70, oct) * smoothstep(1.52, 1.58 + fw, oct);
+
+    // 4 directional converging chevrons
+    float quad = abs(fract(ang / 1.5707963 + 0.5) - 0.5);
+    float chev = smoothstep(0.14, 0.04, quad) * smoothstep(1.08, 1.14, r) * (1.0 - smoothstep(1.52, 1.58, r));
+
+    float innerTick = smoothstep(1.16 - fw, 1.12, r) * smoothstep(1.04, 1.08 + fw, r) * 0.65;
+
+    float mask = max(max(diamondBand, chev * 0.95), innerTick);
+    if (mask < 0.015) discard;
+
+    float pulse = 0.85 + 0.25 * sin(uElapsed * mix(10.0, 26.0, uEvade));
+    vec3 col = mix(uSecondary, uPrimary, chev * 0.5 + uDeflected * 0.4) * pulse * 1.55;
+    gl_FragColor = vec4(col * 1.15, clamp(mask * 0.98, 0.0, 1.0));
+  }
+`;
+
 /**
- * AAA-Grade Cyber Holographic Tactical Lock-On Hologram.
- * Replaces primitive flat rings with a multi-layered, animated sci-fi
- * targeting array featuring rotating segmented reticles, dynamic snapping
- * diamond brackets, a vertical sky-laser beacon, and live 3D telemetry badge.
+ * Procedural Holographic Tactical Lock-On Reticle.
+ * Uses fwidth() anti-aliased GLSL shader rings & converging orbital lock beacon
+ * with zero `.map` canvas textures in solo mode (`lightweight = true`).
  */
 export class TacticalReticle {
   readonly object: THREE.Group;
-  private readonly outerRing: THREE.LineSegments;
-  private readonly innerDiamond: THREE.LineSegments;
-  private readonly cornerBrackets: THREE.LineSegments;
-  private readonly laserBeam: THREE.Mesh;
+  private readonly outerRing: THREE.Mesh;
+  private readonly innerIris: THREE.Mesh;
+  private readonly beacon: THREE.Mesh;
+  private readonly filaments: THREE.LineSegments | null = null;
+
+  private readonly outerMat: THREE.ShaderMaterial;
+  private readonly innerMat: THREE.ShaderMaterial;
+  private readonly beaconMat: THREE.ShaderMaterial;
+
   private readonly badgeMesh!: THREE.Mesh;
   private readonly badgeCanvas!: HTMLCanvasElement;
   private readonly badgeCtx!: CanvasRenderingContext2D;
   private readonly badgeTexture!: THREE.CanvasTexture;
-  private readonly filaments: THREE.LineSegments | null = null;
-  private readonly outerMat: THREE.LineBasicMaterial;
-  private readonly innerMat: THREE.LineBasicMaterial;
-  private readonly cornerMat: THREE.LineBasicMaterial;
-  private readonly laserMat: THREE.MeshBasicMaterial;
   private lastBadgeText = '';
+
+  private readonly primaryCol = new THREE.Color(0xff2244);
+  private readonly secondaryCol = new THREE.Color(0xffcc22);
 
   constructor(private readonly lightweight = false) {
     this.object = new THREE.Group();
     this.object.visible = false;
     this.object.name = lightweight ? 'solo-lock-light' : 'duo-lock';
+    this.object.userData.noInk = true;
+    this.object.userData.noOutline = true;
 
-    // 1. Outer Segmented Reticle Ring (4 arcs with gaps)
-    const outerGeo = new THREE.BufferGeometry();
-    const outerPositions: number[] = [];
-    const segments = 48;
-    const radius = 2.8;
-    for (let i = 0; i < segments; i++) {
-      const quad = i % (segments / 4);
-      if (quad < 2 || quad > (segments / 4) - 2) continue; // Gap
-      const a1 = (i / segments) * Math.PI * 2;
-      const a2 = ((i + 1) / segments) * Math.PI * 2;
-      outerPositions.push(Math.cos(a1) * radius, 0, Math.sin(a1) * radius);
-      outerPositions.push(Math.cos(a2) * radius, 0, Math.sin(a2) * radius);
-    }
-    outerGeo.setAttribute('position', new THREE.Float32BufferAttribute(outerPositions, 3));
-    this.outerMat = new THREE.LineBasicMaterial({
-      color: 0xff0055,
+    const uPrimary = { value: this.primaryCol };
+    const uSecondary = { value: this.secondaryCol };
+    const uElapsed = { value: 0 };
+    const uEvade = { value: 0 };
+    const uDeflected = { value: 0 };
+
+    // 1. children[0] — Rotating Outer Azimuth Ring (kept rotating on Y for harness contract, 0 .map)
+    const outerGeo = new THREE.RingGeometry(2.1, 3.35, 64, 1);
+    outerGeo.rotateX(-Math.PI / 2);
+    this.outerMat = new THREE.ShaderMaterial({
+      name: 'ReticleOuterShader',
+      uniforms: { uElapsed, uEvade, uDeflected, uPrimary, uSecondary },
+      vertexShader: RETICLE_VERT,
+      fragmentShader: OUTER_RING_FRAG,
       transparent: true,
-      opacity: 0.9,
-      linewidth: 2,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
       toneMapped: false,
     });
-    this.outerRing = new THREE.LineSegments(outerGeo, this.outerMat);
+    this.outerRing = new THREE.Mesh(outerGeo, this.outerMat);
+    this.outerRing.renderOrder = 5;
     this.object.add(this.outerRing);
 
-    // 2. Corner Target Brackets (L-shaped crosshair markers)
-    const cornerGeo = new THREE.BufferGeometry();
-    const cornerPositions: number[] = [];
-    const cSize = 3.6;
-    const arm = 0.8;
-    // Top-Right
-    cornerPositions.push(cSize - arm, 0, cSize, cSize, 0, cSize);
-    cornerPositions.push(cSize, 0, cSize, cSize, 0, cSize - arm);
-    // Top-Left
-    cornerPositions.push(-cSize + arm, 0, cSize, -cSize, 0, cSize);
-    cornerPositions.push(-cSize, 0, cSize, -cSize, 0, cSize - arm);
-    // Bottom-Right
-    cornerPositions.push(cSize - arm, 0, -cSize, cSize, 0, -cSize);
-    cornerPositions.push(cSize, 0, -cSize, cSize, 0, -cSize + arm);
-    // Bottom-Left
-    cornerPositions.push(-cSize + arm, 0, -cSize, -cSize, 0, -cSize);
-    cornerPositions.push(-cSize, 0, -cSize, -cSize, 0, -cSize + arm);
-
-    cornerGeo.setAttribute('position', new THREE.Float32BufferAttribute(cornerPositions, 3));
-    this.cornerMat = new THREE.LineBasicMaterial({
-      color: 0xffd000,
+    // 2. children[1] — Counter-Rotating Inner Octagonal Iris
+    const innerGeo = new THREE.RingGeometry(0.98, 1.92, 48, 1);
+    innerGeo.rotateX(-Math.PI / 2);
+    this.innerMat = new THREE.ShaderMaterial({
+      name: 'ReticleInnerShader',
+      uniforms: { uElapsed, uEvade, uDeflected, uPrimary, uSecondary },
+      vertexShader: RETICLE_VERT,
+      fragmentShader: INNER_IRIS_FRAG,
       transparent: true,
-      opacity: 0.95,
-      linewidth: 2,
-      toneMapped: false,
-    });
-    this.cornerBrackets = new THREE.LineSegments(cornerGeo, this.cornerMat);
-    this.object.add(this.cornerBrackets);
-
-    // 3. Inner Snapping Diamond
-    const diamondGeo = new THREE.BufferGeometry();
-    const dSize = 1.6;
-    const diamondPositions = [
-      0, 0, dSize, dSize, 0, 0,
-      dSize, 0, 0, 0, 0, -dSize,
-      0, 0, -dSize, -dSize, 0, 0,
-      -dSize, 0, 0, 0, 0, dSize,
-    ];
-    diamondGeo.setAttribute('position', new THREE.Float32BufferAttribute(diamondPositions, 3));
-    this.innerMat = new THREE.LineBasicMaterial({
-      color: 0xff0055,
-      transparent: true,
-      opacity: 0.95,
-      linewidth: 2,
-      toneMapped: false,
-    });
-    this.innerDiamond = new THREE.LineSegments(diamondGeo, this.innerMat);
-    this.object.add(this.innerDiamond);
-
-    // 4. Vertical Holographic Laser Sky-Beacon (descending from heavens)
-    const laserGeo = new THREE.CylinderGeometry(0.12, lightweight ? 3.4 : 0.6, 9.0, lightweight ? 24 : 8, lightweight ? 8 : 1, true);
-    laserGeo.translate(0, 4.5, 0);
-    this.laserMat = new THREE.MeshBasicMaterial({
-      color: 0xff0055,
-      transparent: true,
-      opacity: 0.35,
-      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
+      side: THREE.DoubleSide,
       toneMapped: false,
     });
-    this.laserBeam = new THREE.Mesh(laserGeo, this.laserMat);
-    this.object.add(this.laserBeam);
+    this.innerIris = new THREE.Mesh(innerGeo, this.innerMat);
+    this.innerIris.renderOrder = 5;
+    this.object.add(this.innerIris);
+
+    // 3. Translucent Orbital Lock Column with rising holographic scanlines
+    const beaconGeo = new THREE.CylinderGeometry(0.08, 0.36, 10.5, 16, 1, true);
+    beaconGeo.translate(0, 5.25, 0);
+    this.beaconMat = new THREE.ShaderMaterial({
+      name: 'ReticleBeaconShader',
+      uniforms: { uElapsed, uEvade, uDeflected, uPrimary, uSecondary },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vNormalV;
+        varying vec3 vViewV;
+        void main() {
+          vUv = uv;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vNormalV = normalize(normalMatrix * normal);
+          vViewV = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uElapsed;
+        uniform float uEvade;
+        uniform vec3 uPrimary;
+        uniform vec3 uSecondary;
+        varying vec2 vUv;
+        varying vec3 vNormalV;
+        varying vec3 vViewV;
+        void main() {
+          float vFade = smoothstep(0.0, 0.14, vUv.y) * (1.0 - smoothstep(0.32, 1.0, vUv.y));
+          float scan = pow(0.5 + 0.5 * sin(vUv.y * 44.0 - uElapsed * mix(7.0, 18.0, uEvade)), 4.0);
+          float colLine = smoothstep(0.92, 0.99, sin(vUv.x * 25.1327));
+          float ndv = abs(dot(normalize(vNormalV), normalize(vViewV)));
+          float wall = 0.35 + 0.65 * pow(1.0 - ndv, 1.8);
+          vec3 col = mix(uPrimary, uSecondary, scan * 0.55 + colLine * 0.35);
+          float alpha = vFade * wall * (0.08 + 0.22 * scan + 0.16 * colLine) * mix(0.65, 1.0, uEvade);
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(col * 1.4, alpha);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    this.beacon = new THREE.Mesh(beaconGeo, this.beaconMat);
+    this.beacon.renderOrder = 4;
+    this.object.add(this.beacon);
 
     if (lightweight) {
-      // Additive vertex colours fade the cone without a texture or light pass.
-      const position = laserGeo.getAttribute('position');
-      const colours = new Float32Array(position.count * 3);
-      for (let i = 0; i < position.count; i++) {
-        const height = position.getY(i) / 9;
-        const energy = Math.sin(Math.PI * height) * 0.65;
-        colours.fill(energy, i * 3, i * 3 + 3);
-      }
-      laserGeo.setAttribute('color', new THREE.BufferAttribute(colours, 3));
-      this.laserMat.vertexColors = true;
-      this.laserMat.blending = THREE.AdditiveBlending;
-      this.laserMat.side = THREE.FrontSide;
-      const strands = new Float32Array(3 * 48 * 6);
-      let offset = 0;
-      for (let strand = 0; strand < 3; strand++) {
-        for (let segment = 0; segment < 48; segment++) {
-          for (let end = 0; end < 2; end++) {
-            const u = (segment + end) / 48;
-            const angle = u * Math.PI * 3 + strand * Math.PI * 2 / 3;
-            const radius = 3.2 * (1 - u) + 0.12;
-            strands[offset++] = Math.cos(angle) * radius;
-            strands[offset++] = u * 6.8;
-            strands[offset++] = Math.sin(angle) * radius;
-          }
-        }
-      }
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(strands, 3));
-      this.filaments = new THREE.LineSegments(geometry, this.innerMat);
-      this.object.add(this.filaments);
-      this.object.userData.noInk = true;
-      this.object.userData.noOutline = true;
-      this.object.traverse((child) => {
-        if (child instanceof THREE.LineSegments) child.material.depthWrite = false;
-      });
+      this.filaments = null;
       return;
     }
 
-    // 5. 3D Floating Telemetry Billboard Badge
+    // 4. Duo Mode Floating Optical Glass Telemetry Badge (chamfered, zero emojis)
     this.badgeCanvas = document.createElement('canvas');
     this.badgeCanvas.width = 512;
-    this.badgeCanvas.height = 160;
+    this.badgeCanvas.height = 148;
     const ctx = this.badgeCanvas.getContext('2d');
     if (!ctx) throw new Error('Failed to get 2d context for reticle badge');
     this.badgeCtx = ctx;
@@ -183,8 +233,8 @@ export class TacticalReticle {
       depthWrite: false,
       toneMapped: false,
     });
-    const badgeGeo = new THREE.PlaneGeometry(3.6, 1.12);
-    badgeGeo.translate(0, 2.6, 0);
+    const badgeGeo = new THREE.PlaneGeometry(3.6, 1.04);
+    badgeGeo.translate(0, 2.75, 0);
     this.badgeMesh = new THREE.Mesh(badgeGeo, badgeMat);
     this.object.add(this.badgeMesh);
   }
@@ -197,52 +247,37 @@ export class TacticalReticle {
     if (!this.object.visible) return;
 
     this.object.position.copy(info.targetPos);
-    this.object.position.y += 0.35; // Hover just above water level
+    this.object.position.y += 0.42;
     if (!this.lightweight) this.object.quaternion.copy(info.targetQuat);
-
-    // Billboarding for badge so text always faces player camera
     if (!this.lightweight) this.badgeMesh.quaternion.copy(camera.quaternion);
     if (this.filaments) this.filaments.rotation.y = -info.elapsed * 2.6;
 
-    // Rotation & animation
-    const rotSpeed = info.isEvadeWindow ? 5.2 : 2.4;
+    const rotSpeed = info.isEvadeWindow ? 4.8 : 2.1;
     this.outerRing.rotation.y = info.elapsed * rotSpeed;
-    this.cornerBrackets.rotation.y = -info.elapsed * (rotSpeed * 0.5);
+    this.innerIris.rotation.y = -info.elapsed * rotSpeed * 0.72;
 
-    // Inner diamond dynamic contraction as missile gets closer
-    const pulseFactor = Math.sin(info.elapsed * (info.isEvadeWindow ? 18 : 8)) * 0.15;
-    const snapScale = THREE.MathUtils.clamp(info.distance / 30, 0.75, 1.4) + pulseFactor;
-    this.innerDiamond.scale.set(snapScale, 1, snapScale);
-    this.innerDiamond.rotation.y = info.elapsed * rotSpeed * 1.5;
+    const pulseScale = info.isEvadeWindow
+      ? 0.84 + 0.08 * Math.sin(info.elapsed * 20)
+      : THREE.MathUtils.clamp(info.distance / 32, 0.86, 1.25);
+    this.innerIris.scale.set(pulseScale, 1, pulseScale);
 
-    // Dynamic Color Transition
-    let primaryHex = 0xff0055;
-    let secondaryHex = 0xffd000;
-    let laserAlpha = 0.35;
+    const isDeflected = info.state === 'deflected';
+    this.outerMat.uniforms.uElapsed.value = info.elapsed;
+    this.outerMat.uniforms.uEvade.value = info.isEvadeWindow ? 1 : 0;
+    this.outerMat.uniforms.uDeflected.value = isDeflected ? 1 : 0;
 
-    if (info.state === 'deflected') {
-      primaryHex = 0x00ff88;
-      secondaryHex = 0x55e7ff;
-      laserAlpha = 0.5;
+    if (isDeflected) {
+      this.primaryCol.setHex(0x18ffa4);
+      this.secondaryCol.setHex(0x55e7ff);
     } else if (info.isEvadeWindow) {
-      // Blinking warning pulse
-      const blink = Math.sin(info.elapsed * 24) > 0;
-      primaryHex = blink ? 0xff0033 : 0xffd000;
-      secondaryHex = blink ? 0xffd000 : 0xff0033;
-      laserAlpha = blink ? 0.6 : 0.25;
+      const blink = Math.sin(info.elapsed * 22) > 0;
+      this.primaryCol.setHex(blink ? 0xff1e42 : 0xffcc22);
+      this.secondaryCol.setHex(blink ? 0xffcc22 : 0xff4568);
     } else {
-      primaryHex = 0xff0055;
-      secondaryHex = 0xffcf4a;
-      laserAlpha = 0.3;
+      this.primaryCol.setHex(0xff284e);
+      this.secondaryCol.setHex(0xffc942);
     }
 
-    this.outerMat.color.setHex(primaryHex);
-    this.innerMat.color.setHex(secondaryHex);
-    this.cornerMat.color.setHex(secondaryHex);
-    this.laserMat.color.setHex(primaryHex);
-    this.laserMat.opacity = laserAlpha;
-
-    // Redraw badge canvas
     if (!this.lightweight) this.renderBadge(info);
   }
 
@@ -258,55 +293,57 @@ export class TacticalReticle {
 
     const isDeflected = info.state === 'deflected';
     const isRedAlert = info.isEvadeWindow && !isDeflected;
+    const accent = isDeflected ? '#2bffa4' : isRedAlert ? '#ff3860' : '#ffcf4a';
 
-    // Cyber Tactical Box
-    ctx.fillStyle = isDeflected
-      ? 'rgba(0, 24, 18, 0.88)'
-      : isRedAlert
-        ? 'rgba(36, 4, 12, 0.92)'
-        : 'rgba(10, 16, 36, 0.88)';
-    ctx.strokeStyle = isDeflected
-      ? '#00ff88'
-      : isRedAlert
-        ? '#ff0055'
-        : '#ffd000';
-    ctx.lineWidth = 4;
-
+    // Chamfered obsidian tactical frame
+    ctx.save();
     ctx.beginPath();
-    ctx.roundRect(8, 8, w - 16, h - 16, 12);
+    const c = 14;
+    ctx.moveTo(8 + c, 8);
+    ctx.lineTo(w - 8, 8);
+    ctx.lineTo(w - 8, h - 8 - c);
+    ctx.lineTo(w - 8 - c, h - 8);
+    ctx.lineTo(8, h - 8);
+    ctx.lineTo(8, 8 + c);
+    ctx.closePath();
+    ctx.fillStyle = isDeflected ? 'rgba(6, 26, 22, 0.90)' : isRedAlert ? 'rgba(30, 6, 14, 0.92)' : 'rgba(8, 14, 28, 0.88)';
     ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = accent;
     ctx.stroke();
 
-    // Top Header
+    // Top luminous scanline bar
+    ctx.fillStyle = accent;
+    ctx.fillRect(28, 8, w - 56, 3);
+    ctx.restore();
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '900 24px system-ui, sans-serif';
-    ctx.fillStyle = isDeflected ? '#00ff88' : isRedAlert ? '#ff3366' : '#ffd000';
+    ctx.font = '800 22px Bahnschrift, "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = accent;
 
     if (isDeflected) {
-      ctx.fillText('✨ DEFLECTED // 诱爆脱锁成功', w / 2, 42);
+      ctx.fillText('DEFLECTED // 诱爆脱锁', w / 2, 42);
     } else if (info.isPlayer) {
-      ctx.fillText(isRedAlert ? '⚠ MISSILE LOCK-ON // 极度危险' : '⚡ MISSILE TRACKING // 飞弹锁定中', w / 2, 42);
+      ctx.fillText(isRedAlert ? 'MISSILE LOCK-ON // 极度危险' : 'MISSILE TRACKING // 飞弹追踪', w / 2, 42);
     } else {
-      ctx.fillText('🎯 TARGET ACQUIRED // 敌舰锁定中', w / 2, 42);
+      ctx.fillText('TARGET ACQUIRED // 敌舰锁定', w / 2, 42);
     }
 
-    // Subtitle & Action Telemetry
-    ctx.font = '950 32px system-ui, sans-serif';
-    ctx.fillStyle = '#ffffff';
-
+    ctx.font = '900 30px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+    ctx.fillStyle = '#f4feff';
     if (isDeflected) {
-      ctx.fillText('👑 技术超群 · 获得涡轮冲刺！', w / 2, 98);
+      ctx.fillText('涡轮冲刺已激活', w / 2, 96);
     } else if (info.isPlayer) {
-      if (isRedAlert) {
-        ctx.fillStyle = '#ffe600';
-        ctx.fillText(`距离: ${info.distance.toFixed(1)}m · 立即漂移诱爆!`, w / 2, 98);
-      } else {
-        ctx.fillText(`距离: ${info.distance.toFixed(1)}m · 准备进弯`, w / 2, 98);
-      }
+      ctx.fillStyle = isRedAlert ? '#ffe055' : '#f4feff';
+      ctx.fillText(
+        isRedAlert ? `${info.distance.toFixed(1)}M · 立即漂移诱爆` : `${info.distance.toFixed(1)}M · 准备入弯`,
+        w / 2,
+        96,
+      );
     } else {
-      ctx.fillStyle = '#ff8899';
-      ctx.fillText(`💥 走位借刀 · 炮灰预定！[ ${info.distance.toFixed(1)}m ]`, w / 2, 98);
+      ctx.fillStyle = '#ff9cb0';
+      ctx.fillText(`借刀引爆 [${info.distance.toFixed(1)}M]`, w / 2, 96);
     }
 
     this.badgeTexture.needsUpdate = true;

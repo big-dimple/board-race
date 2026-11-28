@@ -26,7 +26,7 @@ import { PALETTE } from '../core/palette';
 import { RACER_COLORS } from '../game/racers';
 import machoMedalUrl from '../assets/achievements/macho-medal.webp';
 import type { SinglePlayerMissileTelemetry } from '../game/singlePlayerMissiles';
-import { missileLaunchArt } from './missileLaunchArt';
+import { missileLaunchArt, type MissileLaunchArtController } from './missileLaunchArt';
 import { MedalCeremonyCanvas } from './medalCeremony';
 import { deriveAbilityHudState } from '../core/abilityTelemetry';
 import type { CoachFocus, CoachInputDevice, CoachPresentation } from '../game/drivingCoach';
@@ -322,6 +322,7 @@ export class HUD {
   private readonly missilePipDist: HTMLSpanElement;
   private readonly missilePipSlot: HTMLDivElement;
   private readonly missilePipCue: HTMLDivElement;
+  private readonly missilePipArt: MissileLaunchArtController;
   private readonly missileTutorEl: HTMLDivElement;
   private missileTutorRequested = false;
   private missileTutorShown = false;
@@ -736,12 +737,12 @@ export class HUD {
     this.missilePipHeader = h('span', 'hud-missile-pip-tag', pipHeaderRow, '领跑挑战');
     this.missilePipDist = h('span', 'hud-missile-pip-dist', pipHeaderRow, '距离: --');
     this.missilePipSlot = h('div', 'hud-missile-pip-slot', this.missilePipEl);
-    missileLaunchArt(this.missilePipSlot);
+    this.missilePipArt = missileLaunchArt(this.missilePipSlot);
     h('div', 'hud-missile-pip-corner-tl', this.missilePipSlot);
     h('div', 'hud-missile-pip-corner-tr', this.missilePipSlot);
     h('div', 'hud-missile-pip-corner-bl', this.missilePipSlot);
     h('div', 'hud-missile-pip-corner-br', this.missilePipSlot);
-    this.missilePipCue = h('div', 'hud-missile-pip-cue', this.missilePipEl, '🎯 飞弹来袭');
+    this.missilePipCue = h('div', 'hud-missile-pip-cue', this.missilePipEl, '灯塔飞弹来袭 · 准备诱爆');
     // First-missile tutor: far-right vertical ribbon (solo, one per profile).
     // Per-glyph horizontal spans instead of writing-mode: identical metrics
     // on every device and in headless screenshots.
@@ -778,25 +779,32 @@ export class HUD {
     }
     if (this.missileTutorRequested) this.missileTutorShown = true;
     this.missilePipEl.classList.add('on');
-    const status = telemetry.state === 'deflected' ? '已诱爆' : telemetry.state === 'hit' ? '冲击' : telemetry.isEvadeWindow ? '已锁定' : '飞弹升空';
+    this.missilePipArt.update(telemetry, this.hudTime);
+    const status = telemetry.state === 'deflected'
+      ? '已诱爆'
+      : telemetry.state === 'hit'
+        ? '冲击'
+        : telemetry.isEvadeWindow
+          ? `锁定 ${telemetry.distance.toFixed(0)}M`
+          : `追踪 ${telemetry.distance.toFixed(0)}M`;
     if (this.missilePipDist.textContent !== status) this.missilePipDist.textContent = status;
 
     if (telemetry.state === 'deflected') {
       this.missilePipEl.classList.remove('evade-alert', 'hit');
       this.missilePipEl.classList.add('deflected');
       const technique = telemetry.evadeTechnique === 'flight' ? '凌空飞行' : telemetry.evadeTechnique === 'air-brake' ? '空中空刹' : '水面漂移';
-      this.missilePipCue.textContent = `👑 ${technique} · 飞弹擦身诱爆 · 涡轮冲刺！`;
+      this.missilePipCue.textContent = `${technique} · 飞弹擦身诱爆 · 涡轮冲刺`;
     } else if (telemetry.state === 'hit') {
       this.missilePipEl.classList.remove('evade-alert', 'deflected');
       this.missilePipEl.classList.add('hit');
-      this.missilePipCue.textContent = '稳住不要慌';
+      this.missilePipCue.textContent = '浪涌冲击 · 稳住操舵';
     } else if (telemetry.isEvadeWindow) {
       this.missilePipEl.classList.add('evade-alert');
       this.missilePipEl.classList.remove('deflected', 'hit');
-      this.missilePipCue.textContent = '大事不妙';
+      this.missilePipCue.textContent = '立即漂移 / 凌空诱爆';
     } else {
       this.missilePipEl.classList.remove('evade-alert', 'deflected', 'hit');
-      this.missilePipCue.textContent = '🎯 飞弹来袭';
+      this.missilePipCue.textContent = '灯塔飞弹来袭 · 准备漂移';
     }
   }
 
@@ -825,12 +833,12 @@ export class HUD {
         ? `起飞点 · ${flightNumber}/3 飞`
         : `天轨起飞 · 第 ${flightNumber} 飞`;
       const title = flightNumber === 1
-        ? '⚡ 首飞破空 · 极限冲刺'
+        ? '首飞破空 · 极限冲刺'
         : flightNumber === 2
-          ? '⚡ 二飞腾空 · 弯道侧切'
+          ? '二飞腾空 · 弯道侧切'
           : flightNumber === 3
-            ? '⚡ 定级之飞 · 冲刺猛男'
-            : '⚡ 拔起腾空 · 极限冲刺';
+            ? '定级之飞 · 冲刺猛男'
+            : '拔起腾空 · 极限冲刺';
       this.enqueueImpact({
         kind: 'flight-launch',
         kicker,
@@ -864,18 +872,18 @@ export class HUD {
       const flightNumber = routeSlot + 1;
       const kicker = flightNumber <= 3 ? `门标判定 · ${flightNumber}/3 飞` : `门标判定 · 第 ${flightNumber} 飞`;
       const title = flightNumber === 1
-        ? '🎯 首门精准穿过'
+        ? '首门精准穿过'
         : flightNumber === 2
-          ? '🎯 二门精准穿过'
+          ? '二门精准穿过'
           : flightNumber === 3
-            ? '🎯 三门定级过关！'
+            ? '三门定级过关'
             : flightNumber === 4
-              ? '🎯 进阶四门通过'
+              ? '进阶四门通过'
               : flightNumber === 5
-                ? '🎯 最难发卡回旋已过！'
+                ? '最难发卡回旋已过'
                 : flightNumber === 6
-                  ? '🎯 险峻六门通过'
-                  : '🎯 终极天门通过！';
+                  ? '险峻六门通过'
+                  : '终极天门通过';
       this.enqueueImpact({
         kind: 'gate',
         kicker,
@@ -896,7 +904,7 @@ export class HUD {
             kind: 'route-clear',
             flight: 1,
             kicker: '阶段通关 · 1/3 飞',
-            title: '✨ 首飞顺利达成',
+            title: '首飞顺利达成',
             detail: '稳住重心准备下一门',
             color: PALETTE.flight,
             duration: 1.1,
@@ -908,7 +916,7 @@ export class HUD {
             kind: 'route-clear',
             flight: 2,
             kicker: '阶段通关 · 2/3 飞',
-            title: '✨ 连破双关 · 状态拉满',
+            title: '连破双关 · 状态拉满',
             detail: '准备迎接第 3 飞定级大关',
             color: PALETTE.flight,
             duration: 1.1,
@@ -920,7 +928,7 @@ export class HUD {
             kind: 'route-clear',
             flight: 3,
             kicker: '三飞达成 · 猛男合格',
-            title: '🏆 男人勋章已入账！',
+            title: '男人勋章已入账',
             detail: '无限挑战开启 · 冲刺进阶航线',
             color: PALETTE.sunFlare,
             duration: 1.4,
@@ -932,7 +940,7 @@ export class HUD {
             kind: 'route-clear',
             flight: 4,
             kicker: '进阶航段 · 4 飞达成',
-            title: '🌊 右切大弯心 ➔ 迎战第 5 飞',
+            title: '右切大弯心 · 迎战第 5 飞',
             detail: '水面高速切弯 · 对准前天天轨',
             color: PALETTE.flight,
             duration: 1.5,
@@ -944,7 +952,7 @@ export class HUD {
             kind: 'route-clear',
             flight: 5,
             kicker: '极限航段 · 5 飞达成',
-            title: '🔥 大回旋发卡弯完美征服！',
+            title: '大回旋发卡弯完美征服',
             detail: '天轨回旋绝技 · 保持节奏迎战第 6 飞',
             color: PALETTE.flight,
             duration: 2.0,
@@ -956,7 +964,7 @@ export class HUD {
             kind: 'route-clear',
             flight: 6,
             kicker: '远海巅峰 · 6 飞达成',
-            title: '⚡ 决胜前夕 ➔ 迎战终点天门',
+            title: '决胜前夕 · 迎战终点天门',
             detail: '全速冲刺 · 最后一飞冲向终点站',
             color: PALETTE.flight,
             duration: 1.6,
@@ -1083,11 +1091,11 @@ export class HUD {
         if (me.courseWarning === 'wrong_way') {
           const remainingS = (race as any).getWrongWayRemaining?.(me.id) ?? (race as any).getCourseWarningRemaining?.(me.id) ?? 15;
           const sec = Math.max(1, Math.ceil(remainingS));
-          warningText = `⚠️ 逆向行驶 · 请掉头 (${sec}s)`;
+          warningText = `逆向行驶 · 请掉头 (${sec}s)`;
         } else if (me.courseWarning === 'off_course') {
           const remainingS = (race as any).getOffCourseRemaining?.(me.id) ?? (race as any).getCourseWarningRemaining?.(me.id) ?? 15;
           const sec = Math.max(1, Math.ceil(remainingS));
-          warningText = `⚠️ 偏离航线 · 回到绿色引导 (${sec}s)`;
+          warningText = `偏离航线 · 回到绿色引导 (${sec}s)`;
         }
         if (me.courseWarning !== this.lastCourseWarning || warningText !== this.lastCourseWarningText) {
           this.lastCourseWarning = me.courseWarning;
@@ -1167,7 +1175,7 @@ export class HUD {
     const doomedNow = routeGuidance.flightDoomed === 1;
     const orphanNow = routeGuidance.flightOrphan === 1;
     if (doomedNow) {
-      this.setLaunchJudgment(2, '⚠️ 这一飞无法过门 · 落水后回到白雾重新起飞');
+      this.setLaunchJudgment(2, '这一飞无法过门 · 落水后回到白雾重新起飞');
     } else if (orphanNow && flightActiveNow) {
       this.setLaunchJudgment(1, '未接入白雾航道 · 飞回雾道内');
     } else if (!flightActiveNow && race.phase === 'racing' && routeGuidance.launchDeadlineM >= 0 &&
@@ -1255,7 +1263,7 @@ export class HUD {
       } else if (promptMode === 'no-charge') {
         this.flightPromptKey.textContent = '!';
         this.flightPromptEn.textContent = 'NEED DRIFT BATTERY';
-        this.flightPromptCn.textContent = '⚠️ 飞行电池不足';
+        this.flightPromptCn.textContent = '飞行电池不足';
         this.flightPromptRule.textContent = '过弯按住漂移 · 越过黄线松手存入电池 ◇';
       } else {
         this.flightPromptKey.textContent = key;
@@ -1612,7 +1620,7 @@ export class HUD {
     this.enqueueImpact({
       kind: 'excellent',
       kicker: '领跑榜首',
-      title: '👑 优秀车手锁定',
+      title: '优秀车手锁定',
       detail: `优秀战绩累计 × ${total}`,
       color: PALETTE.uiAccent,
       duration: 1.2,
@@ -1643,8 +1651,8 @@ export class HUD {
     if (flights <= 3) return;
     this.enqueueImpact({
       kind: 'flight-pass',
-      kicker: newBest ? '🏆 刷新历史最佳' : '航段达成',
-      title: `✨ 第 ${flights} 飞完美通过`,
+      kicker: newBest ? '刷新历史最佳' : '航段达成',
+      title: `第 ${flights} 飞完美通过`,
       detail: `远海记录 BEST ${best} 飞`,
       color: PALETTE.flight,
       duration: 0.75,
@@ -2140,12 +2148,12 @@ export class HUD {
     switch (failure.reason) {
       case 'missile_blast':
         return {
-          title: '💥 遭遇导弹超音速轰杀 · 翻滚 720°',
+          title: '遭遇导弹超音速轰杀 · 翻滚 720°',
           copy: mobile
-            ? '下一次：听到 🚨 锁定预警立即按住「漂 / 空刹」（享 50% 规避豁免）；空中被锁定时听天由命！'
+            ? '下一次：听到锁定预警立即按住「漂 / 空刹」（享 50% 规避豁免）；空中被锁定时听天由命'
             : gamepad
-            ? `下一次：听到 🚨 锁定预警立即按住 ${drift} 极限漂移（享 50% 规避豁免）；空中被锁定时听天由命！`
-            : `下一次：听到 🚨 锁定预警立即按住 ${drift} 极限漂移（享 50% 规避豁免）；空中被锁定时听天由命！`,
+            ? `下一次：听到锁定预警立即按住 ${drift} 极限漂移（享 50% 规避豁免）；空中被锁定时听天由命`
+            : `下一次：听到锁定预警立即按住 ${drift} 极限漂移（享 50% 规避豁免）；空中被锁定时听天由命`,
           metric: '',
         };
       case 'off_course':

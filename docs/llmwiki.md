@@ -33,10 +33,11 @@
 | 路线、门和视觉分支 | `src/game/course.ts`、`src/game/tribalCourseArt.ts` |
 | 流体水花与着水涌浪 | `src/water/spray.ts` |
 | 比赛生命周期、失败、排名与玩家淘汰 | `src/game/race.ts` |
+| 导弹造型、轨迹、全息准星与爆炸 | `src/game/missileArt.ts`、`src/game/tacticalReticle.ts`、`src/game/missileBlast.ts` |
 | 双打淘汰后的支援 / 浪花互动 | `src/game/duoInteraction.ts` |
 | 荣誉目标、账本与稳定 id | `src/game/honors.ts` |
 | 本地设备入座与双席输入 | `src/core/localMultiplayerInput.ts` |
-| 玩法目录、双打选角与 HUD | `src/hud/teamExperience.ts`、`src/hud/honorHighlights.ts`、`src/hud/duoViewportHud.ts` |
+| 玩法目录、双打选角与 HUD | `src/hud/hud.ts`、`src/hud/missileLaunchArt.ts`、`src/hud/teamExperience.ts`、`src/hud/honorHighlights.ts`、`src/hud/duoViewportHud.ts` |
 | 存档、荣誉统计和迁移 | `src/game/records.ts` |
 | 当前任务进度 | `docs/development-handoff.md` |
 | 稳定美术方向 | `docs/art-direction.md` |
@@ -248,7 +249,7 @@
 
 ## HUD 与电台
 
-- 单人导弹是“赛事领跑挑战”：第 2 至第 7 个水面检查点领跑者通过后，1 秒仍领先则发射。单人锁定保留渐变聚光锥和旋转勾丝，使用预分配几何、帧级更新及开局离屏预热；不创建公告牌 Canvas。右上角使用一次绘制的导弹图和点火动画，不重绘赛道；竖屏使用紧凑画中画并与危险警告、控制区避让，发射画中画出现时抑制同事件的重复冲击卡，不隐藏其他危险信息。双人淘汰席的 PC 导弹追拍与原锁定表现独立保留。
+- 单人导弹是“赛事领跑挑战”：第 2 至第 7 个水面检查点领跑者通过后，1 秒仍领先则发射。单人锁定保留渐变聚光锥和旋转勾丝，使用预分配几何、帧级更新及开局离屏预热；不创建公告牌 Canvas。右上角使用实时更新的极坐标雷达+导弹轮廓画布（`missileLaunchArt.ts`，挂载首帧同步绘制，不重绘赛道），竖屏使用紧凑画中画并与危险警告、锁定字幕、控制区避让，发射画中画出现时抑制同事件的重复冲击卡，不隐藏其他危险信息。双人淘汰席的 PC 导弹追拍与原锁定表现独立保留。
 - 导弹被规避（单人凌空/漂移诱爆、双打背刺豁免）必须在脱靶点水面上呈现爆炸：预分配爆炸池
   （火球+烟团+水面冲击环，`missileBlast.ts`）配爆炸音效（`audio.explosion()`），物理冲击仍走
   `applyScudNearMiss`；被躲掉的导弹绝不静默消失——爆炸视效和爆炸声是同一个互动反馈。

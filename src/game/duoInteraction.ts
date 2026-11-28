@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import type { IBoat, RacerState } from '../contracts';
+import type { OceanField } from '../water/oceanField';
 import type { LocalDeviceId, LocalMultiplayerInput } from '../core/localMultiplayerInput';
 import { TacticalReticle } from './tacticalReticle';
+import {
+  createMissileArtContext,
+  buildHypersonicInterceptor,
+  buildUpgradedSharkMissile,
+  type MissileArtContext,
+} from './missileArt';
 
 export type DuoInteractionAction = 'support' | 'prank';
 export type DuoInteractionPhase = 'support' | 'prank-launch' | 'prank-impact' | 'prank-miss' | 'blocked';
@@ -146,6 +153,8 @@ export class DuoInteractionController {
     kind: (i % 2 === 1 ? 'shark' : 'tomahawk') as 'tomahawk' | 'shark',
   }));
 
+  private readonly artCtx: MissileArtContext;
+  private elapsedClock = 0;
   private readonly reticles: TacticalReticle[];
   private readonly fallbackCamera = new THREE.PerspectiveCamera();
 
@@ -155,236 +164,16 @@ export class DuoInteractionController {
     this.object.userData.noInk = true;
     this.object.userData.noOutline = true;
 
+    this.artCtx = createMissileArtContext();
     this.reticles = Array.from({ length: MAX_PROJECTILES }, () => {
       const reticle = new TacticalReticle();
       this.object.add(reticle.object);
       return reticle;
     });
 
-    // --- High-Contrast Vibrant Materials for Dominator Dark Tactical Tomahawk ---
-    const domBodyMat = new THREE.MeshBasicMaterial({ color: 0x283038, toneMapped: false });
-    const domNoseMat = new THREE.MeshBasicMaterial({ color: 0x181e22, toneMapped: false });
-    const domSeekerMat = new THREE.MeshBasicMaterial({ color: 0xff1e00, toneMapped: false }); // Glowing ruby red infrared seeker eye
-    const domFinMat = new THREE.MeshBasicMaterial({ color: 0x1e242a, toneMapped: false });
-    const domTipMat = new THREE.MeshBasicMaterial({ color: 0xff3300, toneMapped: false }); // Red warning fin tips
-    const domBandMat = new THREE.MeshBasicMaterial({ color: 0xffaa00, toneMapped: false }); // High-visibility hazard yellow
-    const domBlackBandMat = new THREE.MeshBasicMaterial({ color: 0x0a0c0e, toneMapped: false });
-    const domMachMat = new THREE.MeshBasicMaterial({ color: 0xff8800, transparent: true, opacity: 0.85, toneMapped: false });
-    const domNozzleMat = new THREE.MeshBasicMaterial({ color: 0x111315, toneMapped: false });
-
-    // --- High-Contrast Kawaii Materials for Chibi Anime Shark Banger ---
-    const sharkBodyMat = new THREE.MeshBasicMaterial({ color: 0x00bcd4, toneMapped: false }); // Oceanic vibrant turquoise
-    const sharkBellyMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }); // Pearl white belly
-    const sharkFinMat = new THREE.MeshBasicMaterial({ color: 0x00838f, toneMapped: false }); // Deep aquatic blue fins
-    const sharkEyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-    const sharkEyePupilMat = new THREE.MeshBasicMaterial({ color: 0x0d1b2a, toneMapped: false });
-    const sharkEyeSparkleMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-    const sharkBlushMat = new THREE.MeshBasicMaterial({ color: 0xff4081, toneMapped: false }); // Vivid anime pink blush
-    const sharkTeethMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-
-    const gantryMat = new THREE.MeshBasicMaterial({ color: 0x37474f, toneMapped: false });
-    const padBaseMat = new THREE.MeshBasicMaterial({ color: 0x1c242b, toneMapped: false });
+    const gantryMat = new THREE.MeshStandardMaterial({ color: 0x32404a, roughness: 0.45, metalness: 0.55 });
+    const padBaseMat = new THREE.MeshStandardMaterial({ color: 0x1a222a, roughness: 0.55, metalness: 0.35 });
     const hazardStripeMat = new THREE.MeshBasicMaterial({ color: 0xffb300, toneMapped: false });
-    const flameCoreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.98, toneMapped: false });
-    const flameMat = new THREE.MeshBasicMaterial({ color: 0xff4500, transparent: true, opacity: 0.92, toneMapped: false });
-    const flameOuterMat = new THREE.MeshBasicMaterial({ color: 0xff9100, transparent: true, opacity: 0.78, toneMapped: false });
-
-    // --- Model 1: Dominator Dark Tactical Tomahawk (2.2x Scale for crisp visibility) ---
-    const domBodyGeo = new THREE.CylinderGeometry(0.42, 0.42, 5.2, 14);
-    domBodyGeo.rotateX(Math.PI / 2);
-    const domWarheadGeo = new THREE.ConeGeometry(0.42, 2.2, 14);
-    domWarheadGeo.rotateX(Math.PI / 2);
-    const domSeekerGeo = new THREE.SphereGeometry(0.16, 10, 10);
-    const domBandGeo = new THREE.CylinderGeometry(0.428, 0.428, 0.28, 14);
-    domBandGeo.rotateX(Math.PI / 2);
-    const domBlackBandGeo = new THREE.CylinderGeometry(0.43, 0.43, 0.14, 14);
-    domBlackBandGeo.rotateX(Math.PI / 2);
-    const domCanardGeo = new THREE.BoxGeometry(0.05, 0.58, 0.72);
-    const domFinGeo = new THREE.BoxGeometry(0.06, 1.45, 1.15);
-    const domFinTipGeo = new THREE.BoxGeometry(0.065, 0.32, 0.32);
-    const domMachRingGeo = new THREE.TorusGeometry(0.55, 0.045, 6, 16);
-    const domNozzleGeo = new THREE.CylinderGeometry(0.28, 0.38, 0.75, 12);
-    domNozzleGeo.rotateX(Math.PI / 2);
-
-    // --- Model 2: Chibi Kawaii Shark Banger (2.2x Scale) ---
-    const sharkBodyGeo = new THREE.CylinderGeometry(0.62, 0.52, 4.2, 16);
-    sharkBodyGeo.rotateX(Math.PI / 2);
-    const sharkNoseGeo = new THREE.SphereGeometry(0.62, 14, 14);
-    const sharkBellyGeo = new THREE.CylinderGeometry(0.625, 0.525, 3.5, 14, 1, false, Math.PI * 0.75, Math.PI * 0.5);
-    sharkBellyGeo.rotateX(Math.PI / 2);
-    const sharkDorsalFinGeo = new THREE.BoxGeometry(0.09, 0.95, 1.05);
-    const sharkPectoralFinGeo = new THREE.BoxGeometry(0.95, 0.08, 0.72);
-    const sharkTailFinGeo = new THREE.BoxGeometry(0.08, 1.10, 0.85);
-    const sharkEyeWhiteGeo = new THREE.SphereGeometry(0.22, 10, 10);
-    const sharkEyePupilGeo = new THREE.SphereGeometry(0.13, 10, 10);
-    const sharkEyeSparkleGeo = new THREE.SphereGeometry(0.05, 8, 8);
-    const sharkBlushGeo = new THREE.SphereGeometry(0.15, 8, 8);
-    const sharkTeethGeo = new THREE.BoxGeometry(0.42, 0.12, 0.24);
-
-    const flameCoreGeo = new THREE.ConeGeometry(0.24, 2.8, 8);
-    flameCoreGeo.rotateX(-Math.PI / 2);
-    const flameGeo = new THREE.ConeGeometry(0.45, 4.4, 8);
-    flameGeo.rotateX(-Math.PI / 2);
-    const flameOuterGeo = new THREE.ConeGeometry(0.65, 5.8, 8);
-    flameOuterGeo.rotateX(-Math.PI / 2);
-
-    const buildDominatorModel = (includePlume: boolean) => {
-      const g = new THREE.Group();
-      g.name = 'scud-dominator';
-      g.userData.noInk = true;
-      g.userData.noOutline = true;
-
-      const fuselage = new THREE.Mesh(domBodyGeo, domBodyMat);
-      const warhead = new THREE.Mesh(domWarheadGeo, domNoseMat);
-      warhead.position.z = 3.4;
-      const seeker = new THREE.Mesh(domSeekerGeo, domSeekerMat);
-      seeker.position.z = 4.5;
-
-      const bandYellow1 = new THREE.Mesh(domBandGeo, domBandMat);
-      bandYellow1.position.z = 1.8;
-      const bandBlack1 = new THREE.Mesh(domBlackBandGeo, domBlackBandMat);
-      bandBlack1.position.z = 1.8;
-
-      const bandYellow2 = new THREE.Mesh(domBandGeo, domBandMat);
-      bandYellow2.position.z = -0.6;
-
-      const nozzle = new THREE.Mesh(domNozzleGeo, domNozzleMat);
-      nozzle.position.z = -2.85;
-
-      for (let c = 0; c < 4; c++) {
-        const canard = new THREE.Mesh(domCanardGeo, domFinMat);
-        canard.position.z = 1.25;
-        canard.rotation.z = (c * Math.PI) / 2;
-        if (c % 2 === 0) canard.position.y = (c === 0 ? 0.52 : -0.52);
-        else canard.position.x = (c === 1 ? 0.52 : -0.52);
-        g.add(canard);
-      }
-
-      for (let f = 0; f < 4; f++) {
-        const fin = new THREE.Mesh(domFinGeo, domFinMat);
-        fin.position.z = -2.15;
-        fin.rotation.z = (f * Math.PI) / 2;
-        if (f % 2 === 0) fin.position.y = (f === 0 ? 0.88 : -0.88);
-        else fin.position.x = (f === 1 ? 0.88 : -0.88);
-
-        const tip = new THREE.Mesh(domFinTipGeo, domTipMat);
-        tip.position.z = -2.15;
-        tip.rotation.z = (f * Math.PI) / 2;
-        if (f % 2 === 0) tip.position.y = (f === 0 ? 1.55 : -1.55);
-        else tip.position.x = (f === 1 ? 1.55 : -1.55);
-
-        g.add(fin, tip);
-      }
-
-      g.add(fuselage, warhead, seeker, bandYellow1, bandBlack1, bandYellow2, nozzle);
-
-      let flameMesh: THREE.Mesh | undefined;
-      let flameCoreMesh: THREE.Mesh | undefined;
-      let flameOuterMesh: THREE.Mesh | undefined;
-      let machRing1: THREE.Mesh | undefined;
-      let machRing2: THREE.Mesh | undefined;
-
-      if (includePlume) {
-        flameCoreMesh = new THREE.Mesh(flameCoreGeo, flameCoreMat);
-        flameCoreMesh.position.z = -4.1;
-        flameMesh = new THREE.Mesh(flameGeo, flameMat);
-        flameMesh.position.z = -4.9;
-        flameOuterMesh = new THREE.Mesh(flameOuterGeo, flameOuterMat);
-        flameOuterMesh.position.z = -5.6;
-
-        machRing1 = new THREE.Mesh(domMachRingGeo, domMachMat);
-        machRing1.position.z = -3.6;
-        machRing2 = new THREE.Mesh(domMachRingGeo, domMachMat);
-        machRing2.position.z = -4.6;
-        machRing2.scale.set(1.25, 1.25, 1.25);
-
-        g.add(flameCoreMesh, flameMesh, flameOuterMesh, machRing1, machRing2);
-      }
-
-      return { group: g, flame: flameMesh, flameCore: flameCoreMesh, flameOuter: flameOuterMesh, machRing1, machRing2 };
-    };
-
-    const buildChibiSharkModel = (includePlume: boolean) => {
-      const g = new THREE.Group();
-      g.name = 'scud-chibi-shark';
-      g.userData.noInk = true;
-      g.userData.noOutline = true;
-
-      const body = new THREE.Mesh(sharkBodyGeo, sharkBodyMat);
-      const nose = new THREE.Mesh(sharkNoseGeo, sharkBodyMat);
-      nose.position.z = 2.0;
-
-      const belly = new THREE.Mesh(sharkBellyGeo, sharkBellyMat);
-      belly.position.y = -0.08;
-
-      // Cute big shark dorsal fin
-      const dorsal = new THREE.Mesh(sharkDorsalFinGeo, sharkFinMat);
-      dorsal.position.set(0, 0.88, -0.4);
-      dorsal.rotation.x = -0.3;
-
-      // Pectoral cute side fins
-      const pecLeft = new THREE.Mesh(sharkPectoralFinGeo, sharkFinMat);
-      pecLeft.position.set(-0.72, -0.12, 0.4);
-      pecLeft.rotation.z = -0.3;
-      const pecRight = new THREE.Mesh(sharkPectoralFinGeo, sharkFinMat);
-      pecRight.position.set(0.72, -0.12, 0.4);
-      pecRight.rotation.z = 0.3;
-
-      // Tail fins
-      const tailTop = new THREE.Mesh(sharkTailFinGeo, sharkFinMat);
-      tailTop.position.set(0, 0.65, -2.4);
-      tailTop.rotation.x = -0.4;
-      const tailBottom = new THREE.Mesh(sharkTailFinGeo, sharkFinMat);
-      tailBottom.position.set(0, -0.52, -2.4);
-      tailBottom.rotation.x = 0.4;
-
-      // Cute anime big eyes with sparkle
-      const eyeL = new THREE.Mesh(sharkEyeWhiteGeo, sharkEyeWhiteMat);
-      eyeL.position.set(-0.48, 0.32, 1.6);
-      const pupilL = new THREE.Mesh(sharkEyePupilGeo, sharkEyePupilMat);
-      pupilL.position.set(-0.55, 0.32, 1.74);
-      const sparkleL = new THREE.Mesh(sharkEyeSparkleGeo, sharkEyeSparkleMat);
-      sparkleL.position.set(-0.57, 0.38, 1.82);
-
-      const eyeR = new THREE.Mesh(sharkEyeWhiteGeo, sharkEyeWhiteMat);
-      eyeR.position.set(0.48, 0.32, 1.6);
-      const pupilR = new THREE.Mesh(sharkEyePupilGeo, sharkEyePupilMat);
-      pupilR.position.set(0.55, 0.32, 1.74);
-      const sparkleR = new THREE.Mesh(sharkEyeSparkleGeo, sharkEyeSparkleMat);
-      sparkleR.position.set(0.57, 0.38, 1.82);
-
-      // Pink blush cheeks
-      const blushL = new THREE.Mesh(sharkBlushGeo, sharkBlushMat);
-      blushL.position.set(-0.55, -0.05, 1.35);
-      const blushR = new THREE.Mesh(sharkBlushGeo, sharkBlushMat);
-      blushR.position.set(0.55, -0.05, 1.35);
-
-      // Comical shark teeth
-      const teeth = new THREE.Mesh(sharkTeethGeo, sharkTeethMat);
-      teeth.position.set(0, -0.32, 2.15);
-
-      const nozzle = new THREE.Mesh(domNozzleGeo, domNozzleMat);
-      nozzle.position.z = -2.4;
-
-      g.add(body, nose, belly, dorsal, pecLeft, pecRight, tailTop, tailBottom, eyeL, pupilL, sparkleL, eyeR, pupilR, sparkleR, blushL, blushR, teeth, nozzle);
-
-      let flameMesh: THREE.Mesh | undefined;
-      let flameCoreMesh: THREE.Mesh | undefined;
-      let flameOuterMesh: THREE.Mesh | undefined;
-
-      if (includePlume) {
-        flameCoreMesh = new THREE.Mesh(flameCoreGeo, flameCoreMat);
-        flameCoreMesh.position.z = -3.7;
-        flameMesh = new THREE.Mesh(flameGeo, flameMat);
-        flameMesh.position.z = -4.5;
-        flameOuterMesh = new THREE.Mesh(flameOuterGeo, flameOuterMat);
-        flameOuterMesh.position.z = -5.2;
-        g.add(flameCoreMesh, flameMesh, flameOuterMesh);
-      }
-
-      return { group: g, flame: flameMesh, flameCore: flameCoreMesh, flameOuter: flameOuterMesh, machRing1: undefined, machRing2: undefined };
-    };
-
     // Construct static launch gantry battery at lighthouse reef base
     this.launchComplexGroup = new THREE.Group();
     this.launchComplexGroup.name = 'scud-launch-complex';
@@ -429,7 +218,7 @@ export class DuoInteractionController {
 
       // Alternating static missile styles across gantry pads
       const isChibi = p % 2 === 1;
-      const staticScud = isChibi ? buildChibiSharkModel(false) : buildDominatorModel(false);
+      const staticScud = isChibi ? buildUpgradedSharkMissile(this.artCtx, false) : buildHypersonicInterceptor(this.artCtx, false);
       staticScud.group.position.set(0, 0.45, 0.6);
       gantryRail.add(staticScud.group);
       this.staticMissiles.push(staticScud.group);
@@ -450,7 +239,7 @@ export class DuoInteractionController {
       group.userData.noOutline = true;
 
       const isChibi = index % 2 === 1;
-      const { group: missileMeshGroup, flame, flameCore, flameOuter, machRing1, machRing2 } = isChibi ? buildChibiSharkModel(true) : buildDominatorModel(true);
+      const { group: missileMeshGroup, flame, flameCore, flameOuter, machRing1, machRing2 } = isChibi ? buildUpgradedSharkMissile(this.artCtx, true) : buildHypersonicInterceptor(this.artCtx, true);
 
       const blastPlume = new THREE.Mesh(blastPlumeGeo, blastPlumeMat.clone());
       blastPlume.visible = false;
@@ -469,6 +258,14 @@ export class DuoInteractionController {
         machRing2,
       });
     }
+  }
+
+  setOceanField(field: OceanField): void {
+    this.artCtx.setOceanField(field);
+  }
+
+  setTimeOfDay(nightBlend: number): void {
+    this.artCtx.setTimeOfDay(nightBlend);
   }
 
   reset(): void {
@@ -624,6 +421,8 @@ export class DuoInteractionController {
     emit: (event: DuoInteractionEvent) => void,
     camera?: THREE.Camera,
   ): void {
+    this.elapsedClock += dt;
+    this.artCtx.update(this.elapsedClock, 0.5);
     this.updateProjectiles(dt, racers, boats, emit, camera);
     if (!devices || !input) return;
 
