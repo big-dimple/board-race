@@ -37,7 +37,8 @@
 | 双打淘汰后的支援 / 浪花互动 | `src/game/duoInteraction.ts` |
 | 荣誉目标、账本与稳定 id | `src/game/honors.ts` |
 | 本地设备入座与双席输入 | `src/core/localMultiplayerInput.ts` |
-| 玩法目录、双打选角与 HUD | `src/hud/hud.ts`、`src/hud/missileLaunchArt.ts`、`src/hud/teamExperience.ts`、`src/hud/honorHighlights.ts`、`src/hud/duoViewportHud.ts` |
+| 玩法目录、选角与 HUD | `src/hud/driverSelect.ts`、`src/hud/kickstartGuide.ts`、`src/hud/hud.ts`、`src/hud/missileLaunchArt.ts`、`src/hud/teamExperience.ts`、`src/hud/honorHighlights.ts`、`src/hud/duoViewportHud.ts` |
+| 实操新手引导策略 | `src/game/drivingCoach.ts`、`src/game/pcControlPrimer.ts` |
 | 存档、荣誉统计和迁移 | `src/game/records.ts` |
 | 当前任务进度 | `docs/development-handoff.md` |
 | 稳定美术方向 | `docs/art-direction.md` |

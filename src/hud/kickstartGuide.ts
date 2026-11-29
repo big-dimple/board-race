@@ -29,7 +29,10 @@ export class KickstartGuide {
     this.root.innerHTML = `
       <div class="kickstart-guide-inner">
         <div class="kickstart-guide-top">
-          <h2 id="kickstart-guide-title" class="kickstart-guide-title">三步上手</h2>
+          <div class="kickstart-guide-heading">
+            <div class="kickstart-guide-kicker">PRE-FLIGHT BRIEFING // 新手三步实操</div>
+            <h2 id="kickstart-guide-title" class="kickstart-guide-title">三步上手</h2>
+          </div>
           <button type="button" class="kickstart-guide-skip" aria-label="跳过指南并开始比赛">跳过</button>
         </div>
 
@@ -42,6 +45,13 @@ export class KickstartGuide {
                 <div class="kickstart-key-badge kickstart-key-steer">A / D 或 ← / →</div>
               </div>
               <p class="kickstart-card-copy">船会自动前进，只需控制方向。</p>
+              <div class="kickstart-visual kickstart-visual-1" aria-hidden="true">
+                <svg viewBox="0 0 180 48" width="180" height="48">
+                  <path d="M16 38 Q90 8 164 38" fill="none" stroke="rgba(57,220,229,0.28)" stroke-width="2" stroke-dasharray="4 4"/>
+                  <path class="kv-steer-wake" d="M36 33 Q90 14 144 33" fill="none" stroke="#39dce5" stroke-width="2.5" stroke-linecap="round"/>
+                  <polygon class="kv-boat" points="90,13 98,27 90,24 82,27" fill="#f4feff" stroke="#39dce5" stroke-width="1.5"/>
+                </svg>
+              </div>
             </div>
           </li>
           <li class="kickstart-card kickstart-card-2">
@@ -52,6 +62,14 @@ export class KickstartGuide {
                 <div class="kickstart-key-badge kickstart-key-drift">按住 SHIFT</div>
               </div>
               <p class="kickstart-card-copy">入弯时按住漂移，船边蓄力条到黄线后松开，存入 1 格飞行能量。</p>
+              <div class="kickstart-visual kickstart-visual-2" aria-hidden="true">
+                <svg viewBox="0 0 180 48" width="180" height="48">
+                  <rect x="18" y="19" width="112" height="10" rx="5" fill="rgba(255,255,255,0.12)"/>
+                  <rect class="kv-charge-fill" x="19" y="20" width="92" height="8" rx="4" fill="#ffd250"/>
+                  <line x1="76" y1="12" x2="76" y2="36" stroke="#ffcf4a" stroke-width="2.5"/>
+                  <polygon class="kv-diamond" points="154,13 165,24 154,35 143,24" fill="none" stroke="#55e7ff" stroke-width="2.2"/>
+                </svg>
+              </div>
             </div>
           </li>
           <li class="kickstart-card kickstart-card-3">
@@ -62,6 +80,14 @@ export class KickstartGuide {
                 <div class="kickstart-key-badge kickstart-key-flight">按 SPACE</div>
               </div>
               <p class="kickstart-card-copy">看到白雾就提前起飞，沿航道穿过门，之后会自动降落。</p>
+              <div class="kickstart-visual kickstart-visual-3" aria-hidden="true">
+                <svg viewBox="0 0 180 48" width="180" height="48">
+                  <path d="M12 40 Q74 8 158 34" fill="none" stroke="rgba(92,232,164,0.35)" stroke-width="2" stroke-dasharray="4 3"/>
+                  <line x1="122" y1="9" x2="122" y2="36" stroke="#55e7ff" stroke-width="3" stroke-linecap="round"/>
+                  <line x1="138" y1="12" x2="138" y2="38" stroke="#5ce8a4" stroke-width="3" stroke-linecap="round"/>
+                  <circle class="kv-fly-dot" cx="24" cy="36" r="4.5" fill="#5ce8a4"/>
+                </svg>
+              </div>
             </div>
           </li>
         </ol>

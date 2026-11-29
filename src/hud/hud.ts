@@ -239,6 +239,7 @@ export class HUD {
   private readonly coachSpotlight: HTMLDivElement;
   private readonly coachConnector: HTMLDivElement;
   private readonly coachStage: HTMLDivElement;
+  private readonly coachProgressPills: HTMLSpanElement[] = [];
   private readonly coachControl: HTMLDivElement;
   private readonly coachKicker: HTMLDivElement;
   private readonly coachTitle: HTMLDivElement;
@@ -717,6 +718,11 @@ export class HUD {
     this.coachEl.setAttribute('aria-live', 'polite');
     const coachHead = h('div', 'hud-coach-head', this.coachEl);
     this.coachStage = h('div', 'hud-coach-stage', coachHead);
+    const coachProgress = h('div', 'hud-coach-progress', coachHead);
+    coachProgress.setAttribute('aria-hidden', 'true');
+    for (const stepLabel of ['转向', '蓄能', '起飞', '过门']) {
+      this.coachProgressPills.push(h('span', 'hud-coach-pill', coachProgress, stepLabel));
+    }
     this.coachControl = h('div', 'hud-coach-control', coachHead);
     const coachCopy = h('div', 'hud-coach-copy', this.coachEl);
     this.coachKicker = h('div', 'hud-coach-kicker', coachCopy);
@@ -1797,6 +1803,12 @@ export class HUD {
     this.coachKicker.textContent = presentation.kicker;
     this.coachTitle.textContent = presentation.title;
     this.coachDetail.textContent = presentation.detail;
+    for (let i = 0; i < this.coachProgressPills.length; i++) {
+      const done = presentation.masteryDots[i] === true;
+      const active = !done && i === presentation.stepIndex;
+      this.coachProgressPills[i].classList.toggle('done', done);
+      this.coachProgressPills[i].classList.toggle('active', active);
+    }
     this.coachEl.classList.add('on');
     this.positionCoach(presentation.focus);
     this.coachSpotlight.classList.add('on');
@@ -1828,6 +1840,7 @@ export class HUD {
     if (!presentation) {
       this.root.classList.remove('primer-meter');
       this.pcPrimerEl.classList.remove('on');
+      this.pcPrimerKey.classList.remove('pressed');
       this.pcPrimerEl.removeAttribute('data-step');
       this.pcPrimerEl.removeAttribute('data-tone');
       return;
@@ -1835,6 +1848,7 @@ export class HUD {
     this.pcPrimerEl.dataset.step = presentation.step;
     this.pcPrimerEl.dataset.tone = presentation.tone;
     this.pcPrimerKey.textContent = presentation.key;
+    this.pcPrimerKey.classList.toggle('pressed', Boolean(presentation.pressed));
     this.pcPrimerKicker.textContent = presentation.kicker;
     this.pcPrimerTitle.textContent = presentation.title;
     this.pcPrimerDetail.textContent = presentation.detail;
@@ -1844,11 +1858,13 @@ export class HUD {
     this.pcPrimerClose.hidden = !dismissible;
     this.root.classList.toggle('primer-meter', presentation.step === 'charging' || presentation.step === 'release');
 
-    const stepIdx = (presentation.step === 'drift' || presentation.step === 'charging' || presentation.step === 'release')
-      ? 0
-      : (presentation.step === 'banked' || presentation.step === 'waiting-launch' || presentation.step === 'launch' || presentation.step === 'success')
-      ? 1
-      : 2;
+    const stepIdx = presentation.stepNumber
+      ? presentation.stepNumber - 1
+      : (presentation.step === 'drift' || presentation.step === 'charging' || presentation.step === 'release')
+        ? 0
+        : (presentation.step === 'banked' || presentation.step === 'waiting-launch' || presentation.step === 'launch')
+          ? 1
+          : 2;
     for (let i = 0; i < this.pcPrimerStepItems.length; i++) {
       this.pcPrimerStepItems[i].classList.toggle('active', i === stepIdx);
       this.pcPrimerStepItems[i].classList.toggle('completed', i < stepIdx);

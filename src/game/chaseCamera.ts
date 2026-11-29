@@ -62,10 +62,10 @@ const WATER_CLEARANCE = 0.6; // camera never closer than this to the waves (m)
 const HEAVE_TAU = 0.9; // s, slow vertical anchor time constant
 const HEAVE_KEEP = 0.3; // fraction of instantaneous heave the camera follows
 // ---- orbit / results tuning ---------------------------------------------------
-const ORBIT_RADIUS = 14;
-const ORBIT_HEIGHT = 5;
-const ORBIT_OMEGA = (Math.PI * 2) / 12; // ~12 s/rev
-const ORBIT_BOB = 0.5; // gentle vertical bob amplitude (m)
+const ORBIT_RADIUS = 8.6;
+const ORBIT_HEIGHT = 2.35;
+const ORBIT_OMEGA = (Math.PI * 2) / 20; // ~20 s/rev hero showcase sweep
+const ORBIT_BOB = 0.22; // gentle vertical bob amplitude (m)
 const RESULTS_RADIUS = 8;
 const RESULTS_HEIGHT = 2.2;
 const RESULTS_OMEGA = (Math.PI * 2) / 10;
@@ -136,6 +136,10 @@ export class CameraRig {
   private collisionRoll = 0;
   private orbitYawImpulse = 0;
   private orbitYawVel = 0;
+  private readyPtrTargetX = 0;
+  private readyPtrTargetY = 0;
+  private readyPtrX = 0;
+  private readyPtrY = 0;
   private shakeAmp = 0;
   private noiseT = 0;
   private heaveAnchor = 0; // slow-filtered boat Y — wave heave reference
@@ -370,8 +374,19 @@ export class CameraRig {
   /** Gentle orbital nudge when switching drivers on the live ocean stage. */
   driverSwitchKick(direction: -1 | 1): void {
     if (this.reducedMotion) return;
-    this.orbitYawVel = clamp(this.orbitYawVel + direction * 0.42, -0.85, 0.85);
-    this.impactFov = Math.max(this.impactFov, 1.6);
+    this.orbitYawVel = clamp(this.orbitYawVel + direction * 0.92, -1.35, 1.35);
+    this.impactFov = Math.min(this.impactFov, -2.6);
+  }
+
+  /** Damped normalized pointer parallax (-1..1) for the READY 3D hero stage. */
+  setReadyPointer(nx: number, ny: number): void {
+    if (this.reducedMotion) {
+      this.readyPtrTargetX = 0;
+      this.readyPtrTargetY = 0;
+      return;
+    }
+    this.readyPtrTargetX = clamp(nx, -1, 1);
+    this.readyPtrTargetY = clamp(ny, -1, 1);
   }
 
   coinPickupKick(streak = 0): void {
@@ -450,6 +465,7 @@ export class CameraRig {
       st.position.z + Math.sin(a) * ORBIT_RADIUS,
     );
     this.look.copy(this.helm);
+    this.look.y -= 0.34;
     this.vel.set(0, 0, 0);
     this.heaveAnchor = st.position.y;
     this.fov = BASE_FOV - 3;
@@ -483,9 +499,12 @@ export class CameraRig {
     this.impactDip *= Math.exp(-8 * dt);
     this.collisionSide *= Math.exp(-10 * dt);
     this.collisionRoll *= Math.exp(-12 * dt);
-    this.orbitYawImpulse = clamp(this.orbitYawImpulse + this.orbitYawVel * dt, -0.35, 0.35);
+    this.orbitYawImpulse = clamp(this.orbitYawImpulse + this.orbitYawVel * dt, -0.55, 0.55);
     this.orbitYawVel *= Math.exp(-5.8 * dt);
     this.orbitYawImpulse *= Math.exp(-3.2 * dt);
+    const ptrDamp = 1 - Math.exp(-4.8 * dt);
+    this.readyPtrX += (this.readyPtrTargetX - this.readyPtrX) * ptrDamp;
+    this.readyPtrY += (this.readyPtrTargetY - this.readyPtrY) * ptrDamp;
 
     // ---- splash dive & wet-visor decay ----
     let diveEnv = 0;
@@ -784,12 +803,15 @@ export class CameraRig {
       look.copy(this.helm);
       const isOrbit = this.activeMode === 'orbit';
       const isDefeat = this.activeMode === 'defeat';
+      if (isOrbit && portrait === 0) look.y -= 0.34;
       const omega = isOrbit ? ORBIT_OMEGA : isDefeat ? -RESULTS_OMEGA * 0.72 : RESULTS_OMEGA;
       const radius = isOrbit ? ORBIT_RADIUS : isDefeat ? 6.4 : RESULTS_RADIUS;
       const height = isOrbit ? ORBIT_HEIGHT : isDefeat ? 1.35 : RESULTS_HEIGHT;
-      const a = t * omega + 0.8 + (isOrbit ? this.orbitYawImpulse : 0);
+      const ptrYaw = isOrbit ? this.readyPtrX * 0.28 : 0;
+      const ptrHeight = isOrbit ? -this.readyPtrY * 0.55 : 0;
+      const a = t * omega + 0.8 + (isOrbit ? this.orbitYawImpulse : 0) + ptrYaw;
       const bob = isOrbit ? Math.sin(t * 0.8) * ORBIT_BOB : 0;
-      target.set(bx + Math.cos(a) * radius, by + height + bob, bz + Math.sin(a) * radius);
+      target.set(bx + Math.cos(a) * radius, by + height + bob + ptrHeight, bz + Math.sin(a) * radius);
       rollTarget = isOrbit ? 0 : isDefeat ? -0.22 : RESULTS_DUTCH;
       fovTarget = isDefeat ? BASE_FOV - 8 : BASE_FOV - 3;
     }

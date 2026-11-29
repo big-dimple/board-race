@@ -15,6 +15,15 @@ interface MistMote {
 
 const MOTE_COUNT = 28;
 
+const DRIVER_FIT_BADGES: Record<string, string> = {
+  axle: '推荐新手 · 极高稳定容错',
+  tide: '空战特化 · 精准空中减速',
+  sol: '起步猎手 · 极速前程压制',
+  reef: '弯道强攻 · 贴身爆发超车',
+  kai: '基准冠军 · 零误差控线大师',
+  jinx: '蓄能专家 · 高频连续起飞',
+};
+
 export class DriverSelect {
   readonly root: HTMLDivElement;
   readonly kickstartGuide: KickstartGuide;
@@ -32,6 +41,9 @@ export class DriverSelect {
   private readonly strength: HTMLDivElement;
   private readonly weakness: HTMLDivElement;
   private readonly specialty: HTMLDivElement;
+  private readonly liveryChip: HTMLDivElement;
+  private readonly fitBadge: HTMLDivElement;
+  private readonly statBarRows: Array<{ fill: HTMLSpanElement; value: HTMLSpanElement }> = [];
   private readonly radar: HTMLCanvasElement;
   private readonly radarWrap: HTMLDivElement;
   private readonly radarResizeObserver: ResizeObserver;
@@ -87,6 +99,7 @@ export class DriverSelect {
     private readonly onFirstInteraction?: () => void,
     private readonly onCoachToggle: () => void = () => {},
     private readonly onFullscreenRequest: () => void = () => {},
+    private readonly onPointerMove: (nx: number, ny: number) => void = () => {},
   ) {
     this.selectedProfile = driverProfile(initialId);
     this.radarDisplayValues = handlingValues(this.selectedProfile);
@@ -170,8 +183,17 @@ export class DriverSelect {
     this.portraitIncoming.decoding = 'async';
     this.portraitIncoming.setAttribute('aria-hidden', 'true');
     portraitFrame.appendChild(this.portraitIncoming);
+    const foil = element('div', 'driver-portrait-foil', portraitFrame);
+    foil.setAttribute('aria-hidden', 'true');
+    const caustic = element('div', 'driver-portrait-caustic', portraitFrame);
+    caustic.setAttribute('aria-hidden', 'true');
+    const brackets = element('div', 'driver-portrait-brackets', portraitFrame);
+    brackets.setAttribute('aria-hidden', 'true');
     const sheen = element('div', 'driver-portrait-sheen', portraitFrame);
     sheen.setAttribute('aria-hidden', 'true');
+    this.liveryChip = element('div', 'driver-livery-chip', portraitFrame);
+    this.liveryChip.setAttribute('aria-hidden', 'true');
+    this.liveryChip.innerHTML = '<i class="driver-livery-dot"></i><span>实机赛艇涂装同步</span>';
     this.mood = element('div', 'driver-mood', portraitFrame);
 
     this.identity = element('div', 'driver-identity', featured);
@@ -187,11 +209,22 @@ export class DriverSelect {
     this.radarWrap = element('div', 'driver-radar-wrap', featured);
     element('div', 'driver-radar-title', this.radarWrap, '选手能力对比');
     element('div', 'driver-radar-note', this.radarWrap, '影响本局手感 · 不是操作控件');
+    this.fitBadge = element('div', 'driver-fit-badge', this.radarWrap);
     this.radar = document.createElement('canvas');
     this.radar.className = 'driver-radar';
     this.radar.width = 320;
     this.radar.height = 260;
     this.radarWrap.appendChild(this.radar);
+    const statBars = element('div', 'driver-stat-bars', this.radarWrap);
+    statBars.setAttribute('aria-hidden', 'true');
+    for (const label of ['加速推进', '弯道转向', '漂移蓄能', '空中修正']) {
+      const row = element('div', 'driver-stat-row', statBars);
+      element('span', 'driver-stat-label', row, label);
+      const track = element('span', 'driver-stat-track', row);
+      const fill = element('span', 'driver-stat-fill', track);
+      const value = element('span', 'driver-stat-val', row, '0%');
+      this.statBarRows.push({ fill, value });
+    }
     this.radarResizeObserver = new ResizeObserver(() => {
       if (this.root.classList.contains('on')) this.drawRadar(this.selectedProfile, this.radarDisplayValues);
     });
@@ -261,13 +294,15 @@ export class DriverSelect {
       if (rect.width <= 0 || rect.height <= 0) return;
       const nx = clamp(((event.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
       const ny = clamp(((event.clientY - rect.top) / rect.height) * 2 - 1, -1, 1);
-      this.tiltTargetY = nx * 6.5;
-      this.tiltTargetX = -ny * 4.5;
+      this.tiltTargetY = nx * 7.5;
+      this.tiltTargetX = -ny * 6.0;
       this.sheenTargetX = clamp(50 + nx * 38, 8, 92);
       this.sheenTargetY = clamp(32 + ny * 34, 8, 92);
+      this.onPointerMove(nx, ny);
     });
     this.root.addEventListener('pointerleave', () => {
       this.resetTiltTarget();
+      this.onPointerMove(0, 0);
     });
 
     const footer = element('div', 'driver-select-footer', this.root);
@@ -364,10 +399,13 @@ export class DriverSelect {
       this.sheenX += (this.sheenTargetX - this.sheenX) * damp;
       this.sheenY += (this.sheenTargetY - this.sheenY) * damp;
       if (this.desktopStageMedia.matches) {
-        this.portraitFrame.style.setProperty('--tilt-x', `${this.tiltX.toFixed(2)}deg`);
-        this.portraitFrame.style.setProperty('--tilt-y', `${this.tiltY.toFixed(2)}deg`);
+        const idleX = Math.cos(now * 0.00058) * 1.1;
+        const idleY = Math.sin(now * 0.00075) * 1.45;
+        this.portraitFrame.style.setProperty('--tilt-x', `${(this.tiltX + idleX).toFixed(2)}deg`);
+        this.portraitFrame.style.setProperty('--tilt-y', `${(this.tiltY + idleY).toFixed(2)}deg`);
         this.portraitFrame.style.setProperty('--sheen-x', `${this.sheenX.toFixed(1)}%`);
         this.portraitFrame.style.setProperty('--sheen-y', `${this.sheenY.toFixed(1)}%`);
+        this.portraitFrame.style.setProperty('--foil-pos', `${(42 + this.sheenX * 0.35 + idleY * 4).toFixed(1)}%`);
       }
 
       this.drawAmbientMotes(dt);
@@ -390,6 +428,8 @@ export class DriverSelect {
     this.portraitFrame.style.removeProperty('--tilt-y');
     this.portraitFrame.style.removeProperty('--sheen-x');
     this.portraitFrame.style.removeProperty('--sheen-y');
+    this.portraitFrame.style.removeProperty('--foil-pos');
+    this.onPointerMove(0, 0);
     if (this.ambientCtx && this.ambientW > 0 && this.ambientH > 0) {
       this.ambientCtx.setTransform(1, 0, 0, 1, 0, 0);
       this.ambientCtx.clearRect(0, 0, this.ambientCanvas.width, this.ambientCanvas.height);
@@ -414,6 +454,25 @@ export class DriverSelect {
     ctx.clearRect(0, 0, w, h);
 
     const accent = hex(this.selectedProfile.color);
+    const beamDrift = Math.sin(performance.now() * 0.00035) * 0.04;
+    ctx.save();
+    for (let b = 0; b < 2; b++) {
+      const bx = w * (0.28 + b * 0.44 + beamDrift * (b === 0 ? 1 : -1));
+      const beam = ctx.createLinearGradient(bx - 120, 0, bx + 160, h);
+      beam.addColorStop(0, `${accent}14`);
+      beam.addColorStop(0.45, 'rgba(130, 232, 255, 0.045)');
+      beam.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(bx - 130, 0);
+      ctx.lineTo(bx + 35, 0);
+      ctx.lineTo(bx + 210, h);
+      ctx.lineTo(bx + 10, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
     for (let i = 0; i < this.motes.length; i++) {
       const m = this.motes[i];
       m.phase += dt * 1.4;
@@ -424,7 +483,7 @@ export class DriverSelect {
       const px = m.x * w;
       const py = m.y * h;
       const glow = 0.5 + 0.5 * Math.sin(m.phase * 1.3);
-      ctx.globalAlpha = m.alpha * glow;
+      ctx.globalAlpha = m.alpha * glow * 0.9;
       ctx.fillStyle = i % 3 === 0 ? accent : '#d9f8ff';
       ctx.beginPath();
       ctx.arc(px, py, m.size, 0, Math.PI * 2);
@@ -689,6 +748,15 @@ export class DriverSelect {
     this.quote.textContent = `“${profile.quote}”`;
     this.strength.textContent = `优势  ${profile.strength}`;
     this.weakness.textContent = `短板  ${profile.weakness}`;
+    this.fitBadge.textContent = DRIVER_FIT_BADGES[profile.id] ?? `${profile.specialty} · 实机竞技配置`;
+    const vals = handlingValues(profile);
+    for (let i = 0; i < this.statBarRows.length; i++) {
+      const pct = clamp(Math.round(((vals[i] - 0.94) / 0.12) * 100), 14, 100);
+      const delta = Math.round((vals[i] - 1) * 100);
+      this.statBarRows[i].fill.style.width = `${pct}%`;
+      this.statBarRows[i].value.textContent = delta > 0 ? `+${delta}%` : `${delta}%`;
+      this.statBarRows[i].value.dataset.sign = delta > 0 ? 'pos' : delta < 0 ? 'neg' : 'zero';
+    }
     this.radar.setAttribute('aria-label', `${profile.name} 实际性能；${handlingSummary(profile)}`);
     const index = DRIVER_PROFILES.findIndex((item) => item.id === profile.id);
     this.rosterIndex.textContent = `选手 ${String(index + 1).padStart(2, '0')} / ${String(DRIVER_PROFILES.length).padStart(2, '0')}`;
@@ -857,10 +925,25 @@ function drawDesktopRadar(
   ctx.fillStyle = bgGrad;
   ctx.fill();
 
+  // Outer telemetry azimuth ring ticks
+  ctx.save();
+  ctx.strokeStyle = `${accent}38`;
+  ctx.lineWidth = 1;
+  for (let tick = 0; tick < 24; tick++) {
+    const a = (tick / 24) * Math.PI * 2;
+    const r0 = radius + 4;
+    const r1 = tick % 6 === 0 ? radius + 9 : radius + 6;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    ctx.stroke();
+  }
+  ctx.restore();
+
   for (let ring = 1; ring <= 4; ring++) {
     polygon(ctx, cx, cy, radius * ring / 4, labels.length);
-    ctx.strokeStyle = ring === 4 ? 'rgba(244,254,255,.55)' : 'rgba(244,254,255,.20)';
-    ctx.lineWidth = ring === 4 ? 2 : 1;
+    ctx.strokeStyle = ring === 4 ? 'rgba(244,254,255,.52)' : 'rgba(244,254,255,.18)';
+    ctx.lineWidth = ring === 4 ? 1.8 : 1;
     ctx.stroke();
   }
   for (let i = 0; i < labels.length; i++) {
@@ -868,12 +951,22 @@ function drawDesktopRadar(
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
-    ctx.strokeStyle = 'rgba(244,254,255,.24)';
+    ctx.strokeStyle = 'rgba(244,254,255,.22)';
     ctx.lineWidth = 1;
     ctx.stroke();
   }
 
-  const pts = drawRadarPolygon(ctx, cx, cy, radius, values, accent, 4);
+  // Neutral 0% dashed reference diamond
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  const baseRadius = radius * 0.79;
+  polygon(ctx, cx, cy, baseRadius, labels.length);
+  ctx.strokeStyle = 'rgba(244, 254, 255, 0.34)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  const pts = drawRadarPolygon(ctx, cx, cy, radius, values, accent, 3.5);
   drawRadarVertices(ctx, pts, accent);
 
   const labelBounds = labels.map((label, index) => {
@@ -897,7 +990,8 @@ function drawDesktopRadar(
     ctx.fillStyle = 'rgba(220,244,255,.76)';
     ctx.font = `700 ${axisFontSize}px "Bahnschrift", "DIN Alternate", system-ui`;
     ctx.fillText(label, x, top);
-    ctx.fillStyle = '#ffffff';
+    const deltaNum = values[index] - 1;
+    ctx.fillStyle = deltaNum > 0.004 ? '#55f5ff' : deltaNum < -0.004 ? '#ffb84d' : '#f4feff';
     ctx.font = `900 ${valueFontSize}px "Bahnschrift", "DIN Alternate", system-ui`;
     ctx.fillText(valueLabels[index], x, top + axisFontSize + lineGap);
     return { label, left, right: left + width, top, bottom: top + labelBlockHeight };

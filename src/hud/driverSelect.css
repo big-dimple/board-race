@@ -17,8 +17,8 @@
   padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
   color: #f4feff;
   background:
-    radial-gradient(ellipse 84% 72% at 50% 44%, rgba(4, 16, 40, .14) 0%, rgba(4, 12, 30, .48) 62%, rgba(3, 7, 18, .78) 100%),
-    linear-gradient(180deg, rgba(3, 10, 26, .42) 0%, rgba(4, 10, 28, .16) 44%, rgba(3, 8, 22, .68) 100%);
+    radial-gradient(ellipse 76% 64% at 50% 42%, rgba(4, 14, 34, .03) 0%, rgba(4, 12, 30, .28) 64%, rgba(3, 7, 18, .76) 100%),
+    linear-gradient(180deg, rgba(3, 9, 24, .54) 0%, rgba(4, 10, 28, .04) 36%, rgba(4, 10, 28, .08) 68%, rgba(3, 8, 22, .74) 100%);
   font-family: 'Bahnschrift', 'DIN Alternate', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
   pointer-events: auto;
   isolation: isolate;
@@ -64,9 +64,13 @@
 }
 .driver-select-title {
   margin: 4px 0 0;
-  font: italic 900 46px/.95 'Arial Black', Impact, 'PingFang SC', system-ui, sans-serif;
-  letter-spacing: .01em;
-  text-shadow: 0 6px 26px rgba(2, 8, 24, .82), 0 0 22px color-mix(in srgb, var(--driver-color) 24%, transparent);
+  font: 900 44px/.98 'Bahnschrift', 'DIN Alternate', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  letter-spacing: .06em;
+  background: linear-gradient(180deg, #ffffff 0%, #e8f8ff 58%, color-mix(in srgb, var(--driver-color) 42%, #b6dcff) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 5px 22px rgba(2, 8, 24, .88)) drop-shadow(0 0 18px color-mix(in srgb, var(--driver-color) 24%, transparent));
 }
 .driver-select-objective {
   margin-top: 7px;
@@ -172,6 +176,72 @@
   box-shadow: 0 0 18px var(--driver-color);
   pointer-events: none;
 }
+.driver-portrait-foil {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  mix-blend-mode: color-dodge;
+  opacity: .24;
+  background: linear-gradient(
+    118deg,
+    transparent calc(var(--foil-pos, 50%) - 24%),
+    color-mix(in srgb, var(--driver-color) 55%, #ffffff) calc(var(--foil-pos, 50%) - 6%),
+    rgba(130, 232, 255, 0.38) calc(var(--foil-pos, 50%) + 4%),
+    transparent calc(var(--foil-pos, 50%) + 22%)
+  );
+}
+.driver-portrait-caustic {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 36%;
+  z-index: 3;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, transparent 0%, rgba(4, 11, 28, .82) 100%),
+    radial-gradient(ellipse 90% 40% at 50% 96%, color-mix(in srgb, var(--driver-color) 28%, transparent), transparent 70%);
+}
+.driver-portrait-brackets {
+  position: absolute;
+  inset: 8px;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: 8px;
+  background:
+    linear-gradient(var(--driver-color), var(--driver-color)) 0 0 / 16px 2px no-repeat,
+    linear-gradient(var(--driver-color), var(--driver-color)) 0 0 / 2px 16px no-repeat,
+    linear-gradient(var(--driver-color), var(--driver-color)) 100% 0 / 16px 2px no-repeat,
+    linear-gradient(var(--driver-color), var(--driver-color)) 100% 0 / 2px 16px no-repeat,
+    linear-gradient(var(--driver-color), var(--driver-color)) 0 100% / 16px 2px no-repeat,
+    linear-gradient(var(--driver-color), var(--driver-color)) 0 100% / 2px 16px no-repeat,
+    linear-gradient(var(--driver-color), var(--driver-color)) 100% 100% / 16px 2px no-repeat,
+    linear-gradient(var(--driver-color), var(--driver-color)) 100% 100% / 2px 16px no-repeat;
+  opacity: .75;
+}
+.driver-livery-chip {
+  position: absolute;
+  z-index: 4;
+  right: 12px;
+  bottom: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(244, 254, 255, .18);
+  background: rgba(5, 11, 26, .74);
+  color: rgba(232, 248, 255, .82);
+  font: 700 10.5px/1 'PingFang SC', system-ui, sans-serif;
+  letter-spacing: .04em;
+  pointer-events: none;
+}
+.driver-livery-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--driver-color);
+  box-shadow: 0 0 8px var(--driver-color);
+}
 .driver-portrait-sheen {
   position: absolute;
   inset: 0;
@@ -180,10 +250,10 @@
   mix-blend-mode: screen;
   background: radial-gradient(
     circle 260px at var(--sheen-x, 50%) var(--sheen-y, 30%),
-    color-mix(in srgb, var(--driver-color) 18%, rgba(255, 255, 255, .14)),
+    color-mix(in srgb, var(--driver-color) 20%, rgba(255, 255, 255, .16)),
     transparent 65%
   );
-  opacity: .72;
+  opacity: .76;
 }
 .driver-portrait {
   width: 100%;
@@ -245,13 +315,13 @@
 }
 .driver-specialty, .driver-name, .driver-meta, .driver-quote { grid-column: 1/-1; justify-self: center; }
 .driver-name {
-  margin-top: 10px;
+  margin-top: 8px;
   color: #ffffff;
-  font: italic 900 56px/.84 'Arial Black', Impact, system-ui, sans-serif;
-  letter-spacing: -.01em;
+  font: 900 52px/.92 'Bahnschrift', 'DIN Alternate', 'PingFang SC', system-ui, sans-serif;
+  letter-spacing: .02em;
   text-shadow:
-    0 8px 28px rgba(2, 8, 22, .78),
-    0 0 24px color-mix(in srgb, var(--driver-color) 28%, transparent);
+    0 8px 28px rgba(2, 8, 22, .88),
+    0 0 24px color-mix(in srgb, var(--driver-color) 34%, transparent);
 }
 .driver-meta {
   margin-top: 12px;
@@ -281,28 +351,81 @@
 .driver-con { border-left-color: #ff3b72; }
 .driver-radar-wrap {
   grid-area: radar;
+  position: relative;
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   width: 100%;
   height: 100%;
   max-height: 450px;
   align-self: center;
   justify-self: center;
   box-sizing: border-box;
-  padding: 16px;
-  border-radius: 14px;
-  border: 1px solid rgba(244, 254, 255, .18);
-  background: linear-gradient(155deg, rgba(6, 16, 38, .56), rgba(4, 10, 26, .38));
-    box-shadow:
-    0 24px 56px rgba(2, 8, 22, .46),
-    inset 0 1px 0 rgba(255, 255, 255, .12);
+  padding: 15px 16px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--driver-color) 36%, rgba(244, 254, 255, .16));
+  border-top: 2.5px solid var(--driver-color);
+  background: linear-gradient(160deg, rgba(8, 18, 44, .74), rgba(4, 10, 26, .58));
+  box-shadow:
+    0 24px 56px rgba(2, 8, 22, .56),
+    inset 0 1px 0 rgba(255, 255, 255, .14);
 }
 .driver-radar-note {
   margin-top: 3px;
   color: rgba(226, 246, 255, .68);
   font: 700 10.5px/1.15 system-ui, sans-serif;
 }
+.driver-fit-badge {
+  margin-top: 8px;
+  padding: 5px 9px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--driver-color) 45%, transparent);
+  border-left: 3px solid var(--driver-color);
+  background: rgba(4, 10, 26, .62);
+  color: #e6f9ff;
+  font: 700 11.5px/1.2 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  letter-spacing: .02em;
+}
 .driver-radar { width: 100%; height: 100%; min-height: 0; display: block; object-fit: contain; }
+.driver-stat-bars {
+  display: none;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(244, 254, 255, .10);
+}
+.driver-stat-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 38px;
+  align-items: center;
+  gap: 8px;
+}
+.driver-stat-label {
+  color: rgba(214, 242, 255, .78);
+  font: 700 11px/1 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+.driver-stat-track {
+  position: relative;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(244, 254, 255, .11);
+  overflow: hidden;
+}
+.driver-stat-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--driver-color) 55%, #ffffff), var(--driver-color));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--driver-color) 45%, transparent);
+  transition: width 200ms cubic-bezier(.22, 1, .36, 1);
+}
+.driver-stat-val {
+  text-align: right;
+  font: 800 11px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: #f4feff;
+}
+.driver-stat-val[data-sign='pos'] { color: #55f5ff; }
+.driver-stat-val[data-sign='neg'] { color: #ffb84d; }
 .driver-carousel { display: grid; grid-template-rows: auto 7px; gap: 5px; width: min(100%, 560px); margin-inline: auto; touch-action: pan-y; }
 .driver-rail { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 68px; margin-inline: auto; }
 .driver-card {
@@ -342,7 +465,7 @@
 .driver-card img { width: 46px; height: 46px; border-radius: 5px; object-fit: cover; object-position: 50% 20%; background: #1e1b3a; }
 .driver-card-copy { min-width: 0; }
 .driver-card strong, .driver-card small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.driver-card strong { font: italic 900 14px/1 'Arial Black', Impact, sans-serif; }
+.driver-card strong { font: 800 14px/1 'Bahnschrift', 'DIN Alternate', system-ui, sans-serif; letter-spacing: .02em; }
 .driver-card small { margin-top: 5px; color: rgba(232, 248, 255, .72); font: 700 11px/1 system-ui, sans-serif; }
 .driver-dots { display: flex; align-items: center; justify-content: center; gap: 7px; }
 .driver-dot { width: 18px; height: 4px; padding: 0; border: 0; border-radius: 99px; background: rgba(244, 254, 255, .24); cursor: pointer; transition: width 140ms ease-out, background 140ms linear; }
@@ -405,8 +528,8 @@
     0 12px 32px rgba(2, 8, 22, .48),
     0 0 26px color-mix(in srgb, var(--driver-color) 28%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, .22);
-  font: italic 900 17px/1 'Arial Black', Impact, sans-serif;
-  letter-spacing: .03em;
+  font: 900 17px/1 'Bahnschrift', 'DIN Alternate', 'PingFang SC', system-ui, sans-serif;
+  letter-spacing: .06em;
   cursor: pointer;
   transition: transform 120ms ease-out, box-shadow 160ms ease-out, border-color 140ms linear;
 }
@@ -498,36 +621,68 @@
 .driver-controller-status.calibrating { color: #ffcf4a; }
 
 /* Desktop is a stable three-panel ocean-integrated selection showcase. */
+@media (pointer: fine) and (min-width: 1101px) and (min-height: 600px) {
+  .driver-coach-button {
+    width: auto;
+    min-width: 112px;
+    padding: 0 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font: 800 13px/1 'PingFang SC', system-ui, sans-serif;
+  }
+  .driver-coach-button::after {
+    content: '新手指南';
+    letter-spacing: .04em;
+  }
+}
 @media (pointer: fine) and (min-width: 1366px) and (min-height: 768px) {
   .driver-select {
-    grid-template-rows: auto 420px 60px 48px;
+    grid-template-rows: auto 444px 62px 50px;
     gap: 10px;
     align-content: center;
     padding: 16px 24px 14px;
     background:
-      radial-gradient(ellipse 78% 66% at 50% 45%, rgba(4, 16, 42, .10) 0%, rgba(4, 12, 30, .44) 64%, rgba(3, 7, 18, .78) 100%),
-      linear-gradient(180deg, rgba(3, 10, 26, .46) 0%, rgba(4, 10, 28, .12) 48%, rgba(3, 8, 22, .68) 100%);
+      radial-gradient(ellipse 72% 58% at 50% 40%, rgba(4, 16, 42, .02) 0%, rgba(4, 12, 30, .28) 64%, rgba(3, 7, 18, .78) 100%),
+      linear-gradient(180deg, rgba(3, 9, 24, .54) 0%, rgba(4, 10, 28, .03) 34%, rgba(4, 10, 28, .08) 68%, rgba(3, 8, 22, .76) 100%);
   }
   .driver-select-header { width: 760px; }
   .driver-select-title { font-size: 42px; }
   .driver-featured {
-    width: 1036px;
-    height: 420px;
-    grid-template-columns: 280px 424px 280px;
+    width: 1080px;
+    height: 444px;
+    grid-template-columns: 290px 448px 290px;
     grid-template-areas: 'portrait identity radar';
-    grid-template-rows: 420px;
+    grid-template-rows: 444px;
     column-gap: 26px;
     row-gap: 0;
     align-items: stretch;
   }
-  .driver-portrait-frame { width: 280px; height: 420px; max-height: none; aspect-ratio: 2 / 3; }
+  .driver-portrait-frame { width: 290px; height: 444px; max-height: none; aspect-ratio: 2 / 3; }
   .driver-portrait { min-height: 0; object-fit: cover; }
-  .driver-identity { grid-area: identity; align-self: center; text-align: left; }
+  /* Dock the driver nameplate low in the center column so the live 3D boat
+     and helmeted rider ride cleanly in the upper-center open aperture. */
+  .driver-identity {
+    grid-area: identity;
+    align-self: end;
+    box-sizing: border-box;
+    text-align: left;
+    padding: 14px 16px 15px;
+    border-radius: 12px;
+    border: 1px solid rgba(244, 254, 255, .14);
+    border-top: 2px solid color-mix(in srgb, var(--driver-color) 75%, transparent);
+    background: linear-gradient(180deg, rgba(6, 14, 34, .46) 0%, rgba(4, 10, 26, .80) 100%);
+    box-shadow: 0 18px 44px rgba(2, 8, 22, .48);
+  }
   .driver-specialty, .driver-name, .driver-meta, .driver-quote { justify-self: start; }
-  .driver-name { font-size: 58px; }
-  .driver-quote { max-width: 424px; }
-  .driver-radar-wrap { width: 280px; height: 420px; max-height: none; }
-  .driver-roster-index { left: 140px; }
+  .driver-name { margin-top: 6px; font-size: 48px; }
+  .driver-meta { margin-top: 6px; font-size: 18px; }
+  .driver-quote { margin-top: 7px; font-size: 15px; max-width: 416px; }
+  .driver-trait { margin-top: 9px; padding: 7px 10px; font-size: 12.5px; }
+  .driver-radar-wrap { width: 290px; height: 444px; max-height: none; }
+  .driver-stat-bars { display: grid; }
+  .driver-roster-index { left: 145px; }
   .driver-switch-control { top: 50%; transform: translateY(-50%); }
   .driver-switch-control:active { transform: translateY(-50%) scale(.94); }
   .driver-carousel { width: 1036px; grid-template-rows: 60px; gap: 0; }
@@ -650,6 +805,8 @@
   .driver-switch-next { left: calc(100% + 12px); }
   .driver-roster-index { top: 5px; min-width: 68px; padding: 4px 6px; font-size: 9px; }
   .driver-portrait-frame { height: 100%; border-radius: 10px; }
+  .driver-livery-chip { display: none; }
+  .driver-fit-badge { display: none; }
   .driver-portrait { height: 100%; min-height: 0; }
   .driver-mood { left: 5px; bottom: 5px; padding: 4px 6px; font-size: 9px; }
   .driver-specialty { padding: 3px 6px; font-size: 9px; }
@@ -947,6 +1104,7 @@
 
 @media (pointer: fine) and (min-width: 1366px) and (min-height: 768px) {
   body:not(.harness-mode) .driver-radar-wrap,
+  body:not(.harness-mode) .driver-identity,
   body:not(.harness-mode) .driver-trait,
   body:not(.harness-mode) .driver-switch-control,
   body:not(.harness-mode) .driver-select-go {

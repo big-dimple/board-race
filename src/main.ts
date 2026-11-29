@@ -466,6 +466,9 @@ const driverSelect = new DriverSelect(
   },
   toggleDrivingCoach,
   () => immersive.requestFromReadyGesture(),
+  (nx, ny) => {
+    if (!HARNESS && race.phase === 'ready') cameraRig.setReadyPointer(nx, ny);
+  },
 );
 immersive.onReadyAvailability((available) => driverSelect.setFullscreenAvailable(available));
 const openingShowcase = new OpeningShowcase(hudLayer, stage.camera, stage.renderer.domElement, boats, roster);
@@ -876,6 +879,10 @@ function applySelectedDriver(id: string): void {
   race.setDefinitions(roster);
   for (const entry of towers) entry.setRoster(roster);
   openingShowcase.setRoster(roster);
+  if (!HARNESS) {
+    const bp = boats[0].state.position;
+    ocean.triggerLandingRing(bp.x, bp.z, 0.58);
+  }
   // Selection already happens on a frozen READY grid. Updating the six
   // definitions in place keeps the portrait reveal and its audio
   // transient alive; a full reset here would unnecessarily rebuild the
@@ -1418,6 +1425,7 @@ function startFreshCountdown(): void {
   freshStartPending = false;
   currentOpeningIntensity = 0;
   openingShowcase.stop();
+  cameraRig.setReadyPointer(0, 0);
   cameraRig.startCountdown(COUNTDOWN_S);
   ocean.setOpeningIntensity(0);
   sky.setOpeningIntensity(0);
@@ -3448,13 +3456,16 @@ function step(dt: number, _t: number, present: boolean): void {
   // frame's values anyway.
   const stepGuidance = course.guidanceStatus();
   const controls = activeCoachControls();
+  const activeStepInput = HARNESS && harnessPlayerInput ? harnessPlayerInput : playerInput;
   coachPresentation = drivingCoach.update(dt, {
     state: playerState,
-    input: HARNESS && harnessPlayerInput ? harnessPlayerInput : playerInput,
+    input: activeStepInput,
     launchCueActive: stepGuidance.actionCue === 'launch',
     turnWarning,
     presentationBlocked: hud.coachPresentationBlocked() || turnWarning,
   }, controls);
+  const coachSound = drivingCoach.consumeMilestoneSound();
+  if (coachSound > 0) audio.coachStepComplete(coachSound - 1);
   if (turnWarning && coachPresentation?.id !== 'air-brake') coachPresentation = null;
   pcPrimerPresentation = pcControlPrimer.update(dt, {
     state: playerState,
@@ -3462,7 +3473,22 @@ function step(dt: number, _t: number, present: boolean): void {
     launchCueActive: stepGuidance.actionCue === 'launch',
     keyboardActive: activeInputDevice === 'keyboard',
     presentationBlocked: hud.coachPresentationBlocked() || turnWarning || coachPresentation !== null,
+    drifting: activeStepInput.drift,
+    flightPressed: activeStepInput.flightTrigger,
+    routeApproaching: stepGuidance.launchDeadlineM >= 0 && stepGuidance.launchDeadlineM < 135,
   });
+  const primerSound = pcControlPrimer.consumeCompletedStep();
+  if (primerSound !== null) audio.coachStepComplete(primerSound);
+  if (mobileInput.enabled) {
+    let handhold: 'none' | 'drift' | 'release' | 'flight' = 'none';
+    if (!HARNESS && !isDuoMode() && race.phase === 'racing' && records.data.bestFlights < 1 &&
+        !hud.coachPresentationBlocked() && !turnWarning && playerState.flightPhase === 'surface') {
+      if (playerState.flightCharges > 0 && stepGuidance.actionCue === 'launch') handhold = 'flight';
+      else if (playerState.driftReleaseReady) handhold = 'release';
+      else if (playerState.flightCharges < 1 && playerState.speed > 12) handhold = 'drift';
+    }
+    mobileInput.setHandholdCue(handhold);
+  }
   const coachPrimerPresentation = coachPresentation && activeInputDevice === 'keyboard' &&
       (coachPresentation.focus === 'drift-control' || coachPresentation.focus === 'drift-meter')
     ? {

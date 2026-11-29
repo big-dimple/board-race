@@ -880,6 +880,41 @@ export class GameAudio {
     this.blip(root * (direction > 0 ? 1 : 0.94), t, 0.16, 0.09, 'triangle');
     this.blip(root * 1.5, t + 0.055, 0.22, 0.085, 'square');
     this.blip(root * 2, t + 0.12, 0.24, 0.07, 'triangle');
+    this.blip(root * 3, t + 0.085, 0.18, 0.032, 'sine');
+  }
+
+  /** Clean rising pentatonic harmonic chime when an onboarding step is mastered. */
+  coachStepComplete(stepIndex = 0): void {
+    const c = this.ctx;
+    if (!c || !this.eventBus) return;
+    const pentatonic = [523.25, 659.25, 783.99, 1046.5];
+    const base = pentatonic[Math.max(0, Math.min(pentatonic.length - 1, Math.floor(stepIndex)))];
+    const fifth = base * 1.5;
+    const t0 = c.currentTime;
+    const lp = c.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 3200;
+    lp.Q.value = 0.7;
+    lp.connect(this.eventBus);
+
+    const playTone = (freq: number, start: number, peak: number, type: OscillatorType): void => {
+      const osc = c.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, start);
+      const gain = c.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(peak, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0005, start + 0.32);
+      osc.connect(gain);
+      gain.connect(lp);
+      this.trackOneShot(osc, [gain], start, start + 0.35);
+    };
+
+    playTone(base, t0, 0.075, 'sine');
+    playTone(base * 2, t0, 0.025, 'triangle');
+    playTone(fifth, t0 + 0.065, 0.082, 'sine');
+    playTone(fifth * 2, t0 + 0.065, 0.028, 'triangle');
+    window.setTimeout(() => { try { lp.disconnect(); } catch {} }, 420);
   }
 
   driftReleaseReady(): void {

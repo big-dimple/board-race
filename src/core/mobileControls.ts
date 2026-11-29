@@ -66,6 +66,14 @@ export class MobileControls {
   private activitySerialValue = 0;
   private previousTiltActivity = 0;
   private readonly actionStateCache: Record<string, number | string> = {};
+  private handholdCue: 'none' | 'drift' | 'release' | 'flight' = 'none';
+
+  setHandholdCue(cue: 'none' | 'drift' | 'release' | 'flight'): void {
+    if (!this.root || this.handholdCue === cue) return;
+    this.handholdCue = cue;
+    if (cue === 'none') delete this.root.dataset.handhold;
+    else this.root.dataset.handhold = cue;
+  }
 
   private setCssVar(name: string, value: number): void {
     const rounded = Math.round(clamp(value, 0, 1) * 100) / 100;

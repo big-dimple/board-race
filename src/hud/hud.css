@@ -2121,16 +2121,16 @@ body:not(.harness-mode) .hud-wrongway {
   position: absolute;
   z-index: 29;
   left: 20px;
-  top: 20px;
-  width: min(390px, calc(100% - 40px));
+  top: 108px;
+  width: min(408px, calc(100% - 40px));
   min-height: 132px;
-  padding: 12px 14px 46px 16px;
-  border: 3px solid var(--coach-color);
-  border-left-width: 7px;
-  border-radius: 6px;
+  padding: 13px 16px 46px 16px;
+  border: 1.5px solid color-mix(in srgb, var(--coach-color) 72%, rgba(255, 255, 255, .18));
+  border-left: 4px solid var(--coach-color);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
   color: var(--text);
-  background: rgba(8, 13, 42, .92);
-  box-shadow: 6px 6px 0 var(--ink);
+  background: linear-gradient(155deg, rgba(8, 15, 38, .96), rgba(4, 9, 24, .95));
+  box-shadow: 0 18px 42px rgba(2, 6, 18, .68), inset 0 1px 0 rgba(255, 255, 255, .12);
   opacity: 0;
   visibility: hidden;
   transform: translateY(8px) scale(.98);
@@ -2141,8 +2141,27 @@ body:not(.harness-mode) .hud-wrongway {
 .hud-coach[data-tone='surface'] { --coach-color: var(--boost); }
 .hud-coach[data-tone='warning'] { --coach-color: var(--warn); }
 .hud-coach[data-tone='info'] { --coach-color: var(--accent); }
-.hud-coach-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-.hud-coach-stage { color:rgba(244,254,255,.66); font:900 10px/1 system-ui,sans-serif; }
+.hud-coach-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap: nowrap; }
+.hud-coach-stage { color:rgba(244,254,255,.72); font:800 10px/1 var(--font-mono); letter-spacing: .08em; white-space: nowrap; }
+.hud-coach-progress { display: flex; align-items: center; gap: 4px; margin-right: auto; }
+.hud-coach-pill {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .06);
+  color: rgba(244, 254, 255, .42);
+  font: 700 9.5px/1.1 var(--font-ui);
+  white-space: nowrap;
+}
+.hud-coach-pill.active {
+  background: color-mix(in srgb, var(--coach-color) 22%, transparent);
+  color: #ffffff;
+  border: 1px solid color-mix(in srgb, var(--coach-color) 75%, transparent);
+}
+.hud-coach-pill.done {
+  background: rgba(43, 255, 164, .18);
+  color: #5cffbc;
+  border: 1px solid rgba(43, 255, 164, .48);
+}
 .hud-coach-control {
   min-width: 62px;
   max-width: 160px;
@@ -3691,6 +3710,7 @@ body:has(.hud-medal-ceremony.on) .hud-radio,
   }
   .hud-coach.on { transform:none; }
   .hud-coach-stage { font-size:8px; }
+  .hud-coach-progress { display: none; }
   .hud-coach-control { min-width:58px; min-height:26px; padding:5px 8px; font-size:10px; }
   .hud-coach-kicker { font-size:9px; }
   .hud-coach-title { margin-top:3px; font-size:16px; }
@@ -3814,11 +3834,24 @@ body:has(.hud-medal-ceremony.on) .hud-radio,
     width: 92px;
     height: 44px;
     border: 1.5px solid var(--primer-color);
-    border-radius: 4px;
+    border-bottom-width: 3px;
+    border-radius: 6px;
+    color: #f4feff;
+    background: linear-gradient(180deg, rgba(24, 38, 72, .94), rgba(10, 16, 36, .98));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 4px 14px rgba(0, 0, 0, 0.52);
+    font: 800 14px/1 var(--font-mono);
+    letter-spacing: .06em;
+    transition: transform 80ms ease-out, box-shadow 80ms ease-out, border-color 80ms ease-out;
+  }
+  .hud-pc-primer-key.pressed {
+    transform: translateY(2px);
+    border-bottom-width: 1.5px;
     color: var(--primer-color);
-    background: rgba(4, 7, 20, .92);
-    box-shadow: inset 0 -2px 0 rgba(4,7,20,.7), 0 2px 8px rgba(0, 0, 0, 0.5);
-    font: 950 14px/1 system-ui, sans-serif;
+    box-shadow: 0 0 18px color-mix(in srgb, var(--primer-color) 52%, transparent), inset 0 0 12px color-mix(in srgb, var(--primer-color) 24%, transparent);
+  }
+  .hud-pc-step-item.completed::before {
+    content: '✓ ';
+    color: #38ef7d;
   }
   .hud-pc-primer-meter {
     position: relative;
@@ -3847,7 +3880,8 @@ body:has(.hud-medal-ceremony.on) .hud-radio,
     background: #ffcf4a;
     box-shadow: 0 0 5px rgba(255,207,74,.8);
   }
-  .hud-pc-primer-meter.ready { border-color: #ffcf4a; }
+  .hud-pc-primer-meter.ready { border-color: #ffcf4a; box-shadow: 0 0 12px rgba(255, 207, 74, .65); }
+  .hud-pc-primer-meter.ready i { background: #39ff88; }
   .hud-pc-primer-copy { min-width: 0; }
   .hud-pc-primer-kicker {
     overflow: hidden;

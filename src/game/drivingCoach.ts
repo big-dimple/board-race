@@ -47,7 +47,7 @@ export interface CoachControls {
 }
 
 export interface CoachPresentation {
-  id: 'steer' | 'drift' | 'bank' | 'release' | 'banked' | 'launch' | 'flight-gauge' | 'air-brake' | 'extension';
+  id: 'steer' | 'drift' | 'bank' | 'release' | 'banked' | 'launch' | 'flight-gauge' | 'air-brake' | 'extension' | 'passed';
   focus: CoachFocus;
   stage: string;
   control: string;
@@ -55,6 +55,11 @@ export interface CoachPresentation {
   title: string;
   detail: string;
   tone: 'surface' | 'flight' | 'warning' | 'info';
+  stepIndex: number;
+  totalSteps: number;
+  masteryDots: readonly boolean[];
+  progress?: number;
+  ready?: boolean;
 }
 
 export interface CoachFrame {
@@ -155,7 +160,9 @@ export class DrivingCoach {
   private reinforcementTimer = 0;
   private flightGaugeTimer = 0;
   private extensionTimer = 0;
+  private passedTimer = 0;
   private preferSteerLesson = false;
+  private pendingMilestoneSound = 0;
 
   constructor(progress: DrivingCoachProgress, private readonly persist: (progress: DrivingCoachProgress) => void) {
     this.progress = progress;
@@ -172,6 +179,14 @@ export class DrivingCoach {
     this.reinforcementTimer = 0;
     this.flightGaugeTimer = 0;
     this.extensionTimer = 0;
+    this.passedTimer = 0;
+    this.pendingMilestoneSound = 0;
+  }
+
+  consumeMilestoneSound(): number {
+    const out = this.pendingMilestoneSound;
+    this.pendingMilestoneSound = 0;
+    return out;
   }
 
   onFailure(flightsCleared: number, reason: FlightRouteFailReason, medalAlreadyEarned: boolean): boolean {
@@ -219,6 +234,7 @@ export class DrivingCoach {
 
     if (!this.progress.mastery.steered && Math.abs(input.steer) >= 0.35 && state.speed > 8) {
       this.progress.mastery.steered = true;
+      if (this.progress.status === 'active') this.pendingMilestoneSound = Math.max(this.pendingMilestoneSound, 1);
       dirty = true;
     }
     if (state.driftReleaseReady) this.sawBankReady = true;
@@ -229,6 +245,7 @@ export class DrivingCoach {
         this.progress.knowledge.inventory = true;
         this.reinforcement = state.flightCharges >= INVENTORY_STACK_LESSON_CHARGES ? 'inventory' : 'banked';
         this.reinforcementTimer = 2.8;
+        this.pendingMilestoneSound = Math.max(this.pendingMilestoneSound, 2);
       }
       this.sawBankReady = false;
       dirty = true;
@@ -242,6 +259,7 @@ export class DrivingCoach {
     }
     if (!this.progress.mastery.launched && state.flightPhase === 'spool' && this.previousPhase === 'surface') {
       this.progress.mastery.launched = true;
+      if (this.progress.status === 'active') this.pendingMilestoneSound = Math.max(this.pendingMilestoneSound, 3);
       dirty = true;
     }
     if (frame.turnWarning && state.flightAirBrake > 0.28 && Math.abs(state.steer) > 0.12) {
@@ -250,6 +268,10 @@ export class DrivingCoach {
     if (state.flightRouteState === 'passed' && this.previousRouteState !== 'passed') {
       if (!this.progress.mastery.passedRoute) {
         this.progress.mastery.passedRoute = true;
+        if (this.progress.status === 'active') {
+          this.passedTimer = 2.6;
+          this.pendingMilestoneSound = 4;
+        }
         dirty = true;
       }
       if (this.airBrakeAppliedThisRoute && !this.progress.mastery.airBrakedInTurn) {
@@ -276,13 +298,6 @@ export class DrivingCoach {
       dirty = true;
     }
 
-    if (this.progress.status === 'active' && CORE_MASTERY.every((key) => this.progress.mastery[key]) &&
-        this.progress.knowledge.bankRule && this.progress.knowledge.flightGauge) {
-      this.progress.status = 'complete';
-      dirty = true;
-    }
-    if (dirty) this.persist(this.progress);
-
     this.previousCharges = state.flightCharges;
     this.previousPhase = state.flightPhase;
     this.previousRouteState = state.flightRouteState;
@@ -290,30 +305,64 @@ export class DrivingCoach {
     this.reinforcementTimer = Math.max(0, this.reinforcementTimer - presentationDt);
     this.flightGaugeTimer = Math.max(0, this.flightGaugeTimer - presentationDt);
     this.extensionTimer = Math.max(0, this.extensionTimer - presentationDt);
+    this.passedTimer = Math.max(0, this.passedTimer - presentationDt);
+
+    if (this.progress.status === 'active' && this.passedTimer <= 0 &&
+        CORE_MASTERY.every((key) => this.progress.mastery[key]) &&
+        this.progress.knowledge.bankRule && this.progress.knowledge.flightGauge) {
+      this.progress.status = 'complete';
+      dirty = true;
+    }
+    if (dirty) this.persist(this.progress);
 
     if (this.progress.status !== 'active') return null;
+    const dots: readonly boolean[] = [
+      this.progress.mastery.steered,
+      this.progress.mastery.bankedCharge,
+      this.progress.mastery.launched,
+      this.progress.mastery.passedRoute,
+    ];
+    const doneCount = dots.filter(Boolean).length;
+    const wrap = (
+      p: Omit<CoachPresentation, 'stepIndex' | 'totalSteps' | 'masteryDots'>,
+    ): CoachPresentation => ({
+      ...p,
+      stepIndex: doneCount,
+      totalSteps: dots.length,
+      masteryDots: dots,
+    });
+
     if (this.runElapsed < 1.45) return null;
     if (frame.turnWarning && state.flightsCleared >= 1 && !this.progress.mastery.airBrakedInTurn) {
-      return {
+      return wrap({
         id: 'air-brake', focus: 'drift-control', stage: '空中转向', control: controls.drift,
         kicker: '急弯 · 空中减速',
         title: `按住 ${controls.drift} 空刹`, detail: `${controls.steer} 对准白雾航道 · 穿过两杆`, tone: 'warning',
-      };
+      });
     }
     if (frame.presentationBlocked) return null;
+    if (this.passedTimer > 0) {
+      return wrap({
+        id: 'passed', focus: 'flight-stock', stage: '入门毕业', control: '',
+        kicker: '首飞穿门达成 · 节奏已掌握',
+        title: '太稳了！三飞冲刺正式开始',
+        detail: '保持这套「漂移蓄能 -> 白雾起飞」节奏拿下第 1 名',
+        tone: 'info',
+      });
+    }
     if (this.reinforcementTimer > 0 && this.reinforcement === 'banked') {
-      return {
+      return wrap({
         id: 'banked', focus: 'flight-stock', stage: '入库完成', control: controls.flight,
         kicker: `已存 1 格 · 最多 ${MAX_FLIGHT_CHARGES} 格`, title: '菱形 = 可用飞行次数',
         detail: '漂过黄线继续蓄，只延长水面 BOOST · 不会延长飞行', tone: 'info',
-      };
+      });
     }
     if (this.reinforcementTimer > 0 && this.reinforcement === 'inventory') {
-      return {
+      return wrap({
         id: 'banked', focus: 'flight-stock', stage: '飞行库存', control: controls.flight,
         kicker: `库存 ${INVENTORY_STACK_LESSON_CHARGES} / ${MAX_FLIGHT_CHARGES}`, title: '起飞用 1 格',
         detail: '备用格可留到下一飞 · 或在空中续航', tone: 'info',
-      };
+      });
     }
     if (this.progress.status === 'active' && this.progress.mastery.bankedCharge && !this.progress.knowledge.bankRule &&
         state.flightPhase === 'surface' && state.speed > 12) {
@@ -322,57 +371,60 @@ export class DrivingCoach {
       this.reinforcement = 'banked';
       this.reinforcementTimer = 2.8;
       this.persist(this.progress);
-      return {
+      return wrap({
         id: 'banked', focus: 'flight-stock', stage: '规则校准', control: controls.flight,
         kicker: `已会入库 · ${controls.flight} 起飞`, title: '菱形才是飞行库存',
         detail: '漂移时长只影响水面 BOOST · 基础飞行时间固定', tone: 'info',
-      };
+      });
     }
     if (!this.progress.mastery.steered && this.runElapsed >= 0.7 &&
         (this.preferSteerLesson || this.progress.mastery.bankedCharge)) {
-      return {
+      return wrap({
         id: 'steer', focus: 'steer-control', stage: '转向', control: controls.steer,
         kicker: '自动巡航推进', title: `船会自己冲 · 只管 ${controls.steer}`,
         detail: '轻调方向，回到主航线', tone: 'surface',
-      };
+      });
     }
     if (!this.progress.mastery.bankedCharge && state.flightPhase === 'surface' && state.speed > 12 && state.flightCharges < MAX_FLIGHT_CHARGES) {
-      if (state.driftReleaseReady) return {
+      if (state.driftReleaseReady) return wrap({
         id: 'release', focus: 'drift-meter', stage: '漂移蓄能', control: controls.drift,
         kicker: '黄线 = 已够 1 格', title: `现在松开 ${controls.drift}`,
         detail: '松开才会存入飞行库存', tone: 'surface',
-      };
-      if (state.drifting) return {
+        progress: state.driftBankProgress, ready: true,
+      });
+      if (state.drifting) return wrap({
         id: 'bank', focus: 'drift-meter', stage: '漂移蓄能', control: controls.drift,
         kicker: '漂移蓄力中', title: `继续按住 ${controls.drift}`,
         detail: '看船边左条 · 到黄色刻度再松开', tone: 'surface',
-      };
-      return {
+        progress: state.driftBankProgress, ready: false,
+      });
+      return wrap({
         id: 'drift', focus: 'drift-control', stage: controls.drift === 'SHIFT' ? 'PC 漂移' : '漂移', control: controls.drift,
         kicker: '入弯漂移蓄能', title: controls.drift.includes('「漂」') ? `按住 ${controls.drift}` : `按住 ${controls.drift} 漂移`,
         detail: '船边左条会开始蓄力 · 黄线后才够 1 格', tone: 'surface',
-      };
+        progress: state.driftBankProgress, ready: false,
+      });
     }
     if (!this.progress.mastery.launched && state.flightCharges > 0 && frame.launchCueActive && state.flightPhase === 'surface') {
-      return {
+      return wrap({
         id: 'launch', focus: 'flight-control', stage: '起飞', control: controls.flight,
         kicker: '白雾飞行分支已展开', title: `按 ${controls.flight} 起飞`,
         detail: '消耗 1 格 · 沿白雾航道穿过两杆', tone: 'flight',
-      };
+      });
     }
     if (state.flightPhase === 'cruise' && state.flightsCleared === 0 && this.flightGaugeTimer > 0) {
-      return {
+      return wrap({
         id: 'flight-gauge', focus: 'flight-meter', stage: '飞行读条', control: '',
         kicker: '飞行倒计时', title: '右条 = 本次飞行剩余时间',
         detail: '菱形亮起几格，就有几次可用库存', tone: 'flight',
-      };
+      });
     }
     if (state.flightExtensionReady && state.flightCharges > 0 && this.extensionTimer > 0 && !this.progress.mastery.extendedFlight) {
-      return {
+      return wrap({
         id: 'extension', focus: 'flight-control', stage: '可选续航', control: controls.flight,
         kicker: '备用格可续航', title: `再按 ${controls.flight} · 续航 +2.4s`,
         detail: '本飞最多用 2 格 · 起飞 1 + 续航 1', tone: 'flight',
-      };
+      });
     }
     return null;
   }
