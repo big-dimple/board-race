@@ -546,6 +546,10 @@ async function realStart(browser) {
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
   try {
     await page.goto(`${base}?mobile=1`, { waitUntil: 'load', timeout: 60000 });
+    await page.locator('.intro-prologue.is-visible').waitFor({ timeout: 30000 });
+    await page.locator('.intro-skip-btn.is-on').waitFor({ state: 'visible', timeout: 15000 });
+    await page.locator('.intro-skip-btn').tap();
+    await page.locator('.intro-prologue.is-visible').waitFor({ state: 'detached', timeout: 15000 });
     await page.locator('.driver-select-go').tap();
     await page.locator('.kickstart-guide.on').waitFor();
     await target(page, '.kickstart-guide-start');

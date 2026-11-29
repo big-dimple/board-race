@@ -53,6 +53,7 @@ export interface TeamExperienceCallbacks {
   onExitDuo: () => void;
   onAudioIntent: () => void;
   onRequestFullscreen?: () => void;
+  onReplayIntro?: () => void;
 }
 
 type FrontDoorPhase = 'mode' | 'save-choice' | 'join' | 'drivers' | 'hidden';
@@ -136,6 +137,13 @@ export class TeamExperience {
     element('div', 'team-kicker', modeHead, 'BOARD RACE // PLAY DIRECTORY');
     element('h1', 'team-mode-title', modeHead, '选择玩法');
     element('p', 'team-mode-copy', modeHead, '同一片海域，不同的胜利关系。');
+    if (this.callbacks.onReplayIntro) {
+      const replayBtn = button('team-replay-intro-btn', modeHead, '▷ 重播开场序幕', () => {
+        this.callbacks.onAudioIntent();
+        this.callbacks.onReplayIntro?.();
+      });
+      replayBtn.setAttribute('aria-label', '重播 26 秒开场动画');
+    }
     const modeGrid = element('div', 'team-mode-grid', this.modePanel);
     this.createModeButton(modeGrid, 'single', '01', '单人', '自动前进竞速', '一艘艇对抗五名 AI，漂移、起飞并争夺荣誉。');
     this.createModeButton(modeGrid, 'duo', '02', '双打', '本地竞速', '两名玩家各驾一艇，与四名 AI 同场比拼。', 'PC 双打');

@@ -1111,3 +1111,48 @@
     backdrop-filter: blur(14px) saturate(130%);
   }
 }
+
+.driver-replay-intro-btn {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid rgba(164, 224, 255, .32);
+  border-radius: 999px;
+  background: rgba(6, 16, 38, .68);
+  color: rgba(232, 250, 255, .92);
+  font: 700 11.5px/1 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  letter-spacing: .06em;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+.driver-replay-intro-btn[hidden] { display: none; }
+.driver-replay-intro-btn span { color: var(--driver-color); font-size: 11px; }
+.driver-replay-intro-btn small { display: none; }
+.driver-replay-intro-btn:hover,
+.driver-replay-intro-btn:focus-visible {
+  border-color: var(--driver-color);
+  background: rgba(14, 34, 68, .9);
+  color: #ffffff;
+  outline: none;
+}
+.driver-select.launch-pending .driver-replay-intro-btn {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (max-width: 640px) {
+  .driver-replay-intro-btn {
+    top: max(8px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    min-height: 28px;
+    padding: 4px 9px;
+    font-size: 10px;
+  }
+  .driver-replay-intro-btn b { display: none; }
+  .driver-replay-intro-btn small { display: inline; font-size: 10px; }
+}

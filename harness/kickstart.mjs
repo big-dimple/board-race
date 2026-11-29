@@ -58,6 +58,11 @@ async function openFresh(browser, width, height, mobile = true, padMode = '') {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(`${base}${mobile ? '?mobile=1' : ''}`, { waitUntil: 'load', timeout: 90000 });
+  const skipBtn = page.locator('.intro-skip-btn.is-on');
+  await skipBtn.waitFor({ state: 'visible', timeout: 20000 });
+  if (mobile) await skipBtn.tap();
+  else await skipBtn.click();
+  await page.locator('.intro-prologue.is-visible').waitFor({ state: 'detached', timeout: 15000 });
   if (!mobile) {
     const inputCapabilities = await page.evaluate(() => ({
       forcedMobile: new URLSearchParams(location.search).has('mobile'),
@@ -235,6 +240,10 @@ async function keyboardDirectoryTransition(browser, key) {
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   try {
     await page.goto(base, { waitUntil: 'load', timeout: 90000 });
+    const skipBtn = page.locator('.intro-skip-btn.is-on');
+    await skipBtn.waitFor({ state: 'visible', timeout: 20000 });
+    await skipBtn.click();
+    await page.locator('.intro-prologue.is-visible').waitFor({ state: 'detached', timeout: 15000 });
     const single = page.locator('.team-mode-single');
     await single.waitFor({ state: 'visible', timeout: 90000 });
     for (let i = 0; i < 50 && !(await single.evaluate((el) => document.activeElement === el)); i++) {

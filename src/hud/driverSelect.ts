@@ -58,6 +58,7 @@ export class DriverSelect {
   private readonly nextLabel: HTMLElement;
   private readonly startButton: HTMLButtonElement;
   private readonly fullscreenButton: HTMLButtonElement;
+  private readonly replayIntroButton: HTMLButtonElement;
   private readonly cards = new Map<string, HTMLButtonElement>();
   private readonly dots = new Map<string, HTMLButtonElement>();
   private readonly motes: MistMote[] = [];
@@ -100,6 +101,7 @@ export class DriverSelect {
     private readonly onCoachToggle: () => void = () => {},
     private readonly onFullscreenRequest: () => void = () => {},
     private readonly onPointerMove: (nx: number, ny: number) => void = () => {},
+    private readonly onReplayIntro?: () => void,
   ) {
     this.selectedProfile = driverProfile(initialId);
     this.radarDisplayValues = handlingValues(this.selectedProfile);
@@ -143,6 +145,16 @@ export class DriverSelect {
         phase: Math.random() * Math.PI * 2,
       });
     }
+
+    this.replayIntroButton = element('button', 'driver-replay-intro-btn', this.root);
+    this.replayIntroButton.type = 'button';
+    this.replayIntroButton.setAttribute('aria-label', '重播开场序幕');
+    this.replayIntroButton.innerHTML = '<span>▷</span><small>序幕</small><b>重播序幕</b>';
+    this.replayIntroButton.hidden = !this.onReplayIntro;
+    this.replayIntroButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.onReplayIntro?.();
+    });
 
     const header = element('div', 'driver-select-header', this.root);
     element('div', 'driver-select-kicker', header, 'WORLD HYDRO LEAGUE // DRIVER CONTRACT');
@@ -562,6 +574,7 @@ export class DriverSelect {
     this.nextButton.disabled = pending;
     this.coachButton.disabled = pending;
     this.fullscreenButton.disabled = pending;
+    this.replayIntroButton.disabled = pending;
     for (const button of this.cards.values()) button.disabled = pending;
     for (const button of this.dots.values()) button.disabled = pending;
   }

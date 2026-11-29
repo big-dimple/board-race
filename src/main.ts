@@ -89,6 +89,9 @@ import { GameAudio } from './audio/audio';
 import { MixerControls } from './audio/mixerControls';
 import { DriverSelect } from './hud/driverSelect';
 import { OpeningShowcase } from './hud/openingShowcase';
+import { createIntroProloguePass } from './cel/introProloguePass';
+import { IntroPrologueAudio } from './audio/introPrologueAudio';
+import { IntroPrologue } from './hud/introPrologue';
 import { RaceTower } from './hud/raceTower';
 import { FinaleOverlay } from './hud/finaleOverlay';
 import { ExpansionGallery } from './hud/expansionGallery';
@@ -370,11 +373,19 @@ function feedAudioListener(seat: 0 | 1, camera: THREE.Camera): void {
 const audio = new GameAudio();
 window.addEventListener('keydown', () => {
   audio.resume();
-  audio.startReadyMusic();
+  if (introPrologue.active) {
+    introPrologue.attachUnlockedAudio(audio.getAudioContext(), audio.getPrologueDestination());
+  } else {
+    audio.startReadyMusic();
+  }
 });
 window.addEventListener('pointerdown', () => {
   audio.resume();
-  audio.startReadyMusic();
+  if (introPrologue.active) {
+    introPrologue.attachUnlockedAudio(audio.getAudioContext(), audio.getPrologueDestination());
+  } else {
+    audio.startReadyMusic();
+  }
   if (transitionDirector.active) transitionDirector.accelerate();
 }, { passive: true });
 
@@ -469,6 +480,7 @@ const driverSelect = new DriverSelect(
   (nx, ny) => {
     if (!HARNESS && race.phase === 'ready') cameraRig.setReadyPointer(nx, ny);
   },
+  () => startIntroPrologue('independent'),
 );
 immersive.onReadyAvailability((available) => driverSelect.setFullscreenAvailable(available));
 const openingShowcase = new OpeningShowcase(hudLayer, stage.camera, stage.renderer.domElement, boats, roster);
@@ -591,6 +603,23 @@ const pipeline = createPostPipeline(
     typographyPass: cinemaTypography,
   },
 );
+const introProloguePass = createIntroProloguePass();
+const introPrologueAudio = new IntroPrologueAudio();
+let introReturnTarget: 'front-door' | 'independent' = 'front-door';
+const introPrologue = new IntroPrologue(hudLayer, introProloguePass, introPrologueAudio, {
+  onComplete: (skipped) => finishIntroPrologue(skipped),
+  onUnlockAudioRequest: () => {
+    audio.resume();
+    introPrologue.attachUnlockedAudio(audio.getAudioContext(), audio.getPrologueDestination());
+  },
+  isAudioUnlocked: () => audio.isAudioUnlocked(),
+  isAudioMuted: () => audio.isMutedOrSilent(),
+  getUnlockedAudio: () => ({
+    ctx: audio.getAudioContext(),
+    dest: audio.getPrologueDestination(),
+  }),
+});
+pipeline.setIntroProloguePass(introProloguePass);
 pipeline.warmup(stage.renderer);
 const teamLeftPrePass = new PrePass(4, 4);
 const teamRightPrePass = new PrePass(4, 4);
@@ -644,6 +673,9 @@ const teamExperience = new TeamExperience(hudLayer, {
   },
   onRequestFullscreen: () => {
     immersive.requestGo();
+  },
+  onReplayIntro: () => {
+    startIntroPrologue('front-door');
   },
 });
 teamExperience.setSavedStage(teamSave.stage, teamSave.completed, teamSave.tutorialCompleted);
@@ -1046,6 +1078,41 @@ function syncDrivingCoachUi(): void {
     coachPresentation = null;
     hud.showCoach(null);
   }
+}
+
+function startIntroPrologue(target: 'front-door' | 'independent' = 'front-door', durationOverride?: number): void {
+  if (race.phase !== 'ready' || freshStartPending) return;
+  introReturnTarget = target;
+  audio.setPrologueIsolated(true);
+  teamExperience.hideAll();
+  driverSelect.hide();
+  hud.setVisible(false);
+  for (const entry of activeTowers()) entry.setVisible(false);
+  mixer.setVisible(false);
+  mobileInput.setOverlayHidden(true);
+  introPrologue.start(
+    durationOverride,
+    audio.getAudioContext(),
+    audio.getPrologueDestination(),
+    stage.renderer,
+  );
+  trackGameEvent('intro_prologue_start', { target });
+}
+
+function finishIntroPrologue(skipped: boolean): void {
+  audio.setPrologueIsolated(false);
+  if (introReturnTarget === 'front-door' && !mobileInput.enabled && !HARNESS) {
+    enterFrontDoor();
+  } else {
+    enterIndependentCompetition();
+    if (mobileInput.enabled && appMode === 'independent') {
+      mixer.setVisible(false);
+    }
+  }
+  if (audio.isAudioUnlocked()) {
+    audio.startReadyMusic();
+  }
+  trackGameEvent('intro_prologue_end', { skipped, target: introReturnTarget });
 }
 
 function enterIndependentCompetition(): void {
@@ -2133,11 +2200,16 @@ function duoGridSlot(id: number): { x: number; z: number; heading: number } {
   };
 }
 
+const introParam = params.get('intro');
+const shouldAutoPlayIntro = introParam === '1' || (!HARNESS && introParam !== '0');
 if (HARNESS || mobileInput.enabled) {
   appMode = 'independent';
   resetRace();
 } else {
   enterFrontDoor();
+}
+if (shouldAutoPlayIntro) {
+  startIntroPrologue(mobileInput.enabled ? 'independent' : 'front-door');
 }
 
 // ------------------------------------------------------------------- step
@@ -2782,6 +2854,26 @@ function step(dt: number, _t: number, present: boolean): void {
   // wall is not mounted yet, so its spotlight timer starts at zero only after
   // the player explicitly confirms this beat.
   if (!finalePresentation) honorHighlights.update(dt);
+  if (introPrologue.active) {
+    immersive.update(dt);
+    introPrologue.update(dt, stage.renderer, stage.quality.mode === 'performance');
+    if (introPrologue.needsLiveScene) {
+      presentationTime += dt;
+      cameraRig.update(dt, boats[0], presentationTime);
+      applyHarnessCameraOverride();
+      syncWaterAndAtmosphere(dt, presentationTime, boats[0], stage.camera.position);
+      ocean.update(presentationTime, stage.camera.position);
+      sky.update(presentationTime, stage.camera.position);
+      for (const boat of boats) boat.syncSurfacePresentation(presentationTime);
+      for (let i = 0; i < boats.length; i++) riders[i].update(dt, boats[i].state, presentationTime);
+      course.update(0, presentationTime);
+      pipeline.update(dt, worldTime, boats[0].state, 'ready');
+    }
+    audio.setEngine(0, 0, false);
+    audio.update(dt);
+    localInput.endFrame();
+    return;
+  }
   if (appMode === 'front-door') {
     immersive.update(dt);
     updateFrontDoor(dt, worldTime);
@@ -4078,6 +4170,7 @@ window.addEventListener('keydown', (event) => {
     resumeInterruption();
     return;
   }
+  if (introPrologue.active) return;
   // First-person helmet / chase camera toggle (V)
   if (event.code === 'KeyV' && !event.repeat && !interruptionActive) {
     const target = event.target as HTMLElement | null;
@@ -4165,6 +4258,11 @@ interface Harness {
   qualityGovernorCase(): Record<string, unknown>;
   missileBlastCase(): Record<string, unknown>;
   stallJournalCase(): Record<string, unknown>;
+  introState(): Record<string, unknown>;
+  startIntro(duration?: number, target?: 'front-door' | 'independent'): void;
+  seekIntro(sec: number): number;
+  skipIntro(): void;
+  introPrologueCase(): Record<string, unknown>;
   duoEliminate(id: 0 | 1): void;
   timeOfDayState(): { timeOfDay: TimeOfDay; blend: number; round: number };
   setTimeOfDay(tod: TimeOfDay): void;
@@ -7742,6 +7840,66 @@ function runStallJournalCase(): Record<string, unknown> {
  * A dodged missile must detonate visibly: spawning marks one active blast and
  * a full lifetime later the pool returns to zero active instances.
  */
+/**
+ * Verify all 6 acts of the 26s meme opening prologue, shader-only Acts 1-3 vs
+ * live-ocean Acts 4-6, sacred silence slit hold, clean natural completion,
+ * and replay + skip handoff back to driver selection.
+ */
+function runIntroPrologueCase(): Record<string, unknown> {
+  const prevAppMode = appMode;
+  appMode = 'independent';
+  resetRace();
+  startIntroPrologue('independent', 26.0);
+  const snaps: Array<Record<string, unknown>> = [];
+  for (const t of [1.2, 7.2, 13.0, 19.6, 22.8, 24.4]) {
+    introPrologue.seek(t, stage.quality.mode === 'performance');
+    if (introPrologue.needsLiveScene) {
+      cameraRig.update(1 / 60, boats[0], presentationTime);
+      syncWaterAndAtmosphere(1 / 60, presentationTime, boats[0], stage.camera.position);
+      ocean.update(presentationTime, stage.camera.position);
+      sky.update(presentationTime, stage.camera.position);
+      for (const boat of boats) boat.syncSurfacePresentation(presentationTime);
+      course.update(0, presentationTime);
+      pipeline.update(1 / 60, worldTime, boats[0].state, 'ready');
+    }
+    render();
+    const s = introPrologue.snapshot();
+    snaps.push({
+      t,
+      actIndex: s.actIndex,
+      shaderAct: s.shaderAct,
+      needsLiveScene: s.needsLiveScene,
+      slitHold: s.slitHold,
+      slotAZh: s.slotAZh,
+      slotBZh: s.slotBZh,
+      skipVisible: s.skipVisible,
+      counter: s.counter,
+    });
+  }
+  // Natural completion boundary
+  introPrologue.seek(25.95, false);
+  for (let i = 0; i < 6; i++) step(1 / 60, worldTime, false);
+  const afterComplete = {
+    active: introPrologue.active,
+    passActive: introProloguePass.active,
+    driverSelectVisible: driverSelect.root.classList.contains('on'),
+  };
+  // Replay & explicit skip
+  startIntroPrologue('independent', 26.0);
+  introPrologue.seek(3.0, false);
+  const activeMidReplay = introPrologue.active;
+  introPrologue.skip();
+  const afterSkip = {
+    activeMidReplay,
+    active: introPrologue.active,
+    passActive: introProloguePass.active,
+    driverSelectVisible: driverSelect.root.classList.contains('on'),
+  };
+  appMode = prevAppMode;
+  resetRace();
+  return { snaps, afterComplete, afterSkip };
+}
+
 function runMissileBlastCase(): Record<string, unknown> {
   missileBlasts.spawn(0, 0, 0);
   const activeAfterSpawn = missileBlasts.debugState().active;
@@ -7952,6 +8110,25 @@ if (HARNESS) {
     duoDriverPowerCase: runDuoDriverPowerCase,
     qualityGovernorCase: runQualityGovernorCase,
     stallJournalCase: runStallJournalCase,
+    introState: () => ({ ...introPrologue.snapshot() }),
+    startIntro: (duration, target = 'independent') => startIntroPrologue(target, duration),
+    seekIntro: (sec) => {
+      const clamped = introPrologue.seek(sec, stage.quality.mode === 'performance');
+      if (introPrologue.needsLiveScene) {
+        cameraRig.update(1 / 60, boats[0], presentationTime);
+        syncWaterAndAtmosphere(1 / 60, presentationTime, boats[0], stage.camera.position);
+        ocean.update(presentationTime, stage.camera.position);
+        sky.update(presentationTime, stage.camera.position);
+        for (const boat of boats) boat.syncSurfacePresentation(presentationTime);
+        for (let i = 0; i < boats.length; i++) riders[i].update(1 / 60, boats[i].state, presentationTime);
+        course.update(0, presentationTime);
+        pipeline.update(1 / 60, worldTime, boats[0].state, 'ready');
+      }
+      render();
+      return clamped;
+    },
+    skipIntro: () => introPrologue.skip(),
+    introPrologueCase: runIntroPrologueCase,
     missileBlastCase: runMissileBlastCase,
     duoEliminate: harnessDuoEliminate,
     timeOfDayState: () => ({

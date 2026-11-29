@@ -582,6 +582,34 @@ async function verifyMode(browser, mobile) {
     console.log(`${label} final spared-circuit & turnaround: ok`);
   }
 
+  const introCase = await page.evaluate(() => window.__harness.introPrologueCase());
+  assert.equal(introCase.snaps.length, 6, `${label}: expected 6 intro snaps`);
+  assert.deepEqual(
+    introCase.snaps.map((s) => s.actIndex),
+    [1, 2, 3, 4, 5, 6],
+    `${label}: intro act indices drifted: ${JSON.stringify(introCase.snaps)}`,
+  );
+  assert.deepEqual(
+    introCase.snaps.map((s) => s.shaderAct),
+    [0, 1, 2, 3, 4, 5],
+    `${label}: intro shaderAct indices drifted`,
+  );
+  assert.deepEqual(
+    introCase.snaps.map((s) => s.needsLiveScene),
+    [false, false, false, true, true, true],
+    `${label}: intro needsLiveScene schedule drifted`,
+  );
+  assert.equal(introCase.snaps[4].slitHold, true, `${label}: Act 5 silent slit hold did not engage`);
+  assert.equal(introCase.snaps[4].slotAZh, '', `${label}: Act 5 silent slit must stay empty`);
+  assert.equal(introCase.snaps[5].slotAZh, '是男人，就飞三次。', `${label}: Act 6 dawn catchphrase drifted`);
+  assert.deepEqual(introCase.afterComplete, {
+    active: false, passActive: false, driverSelectVisible: true,
+  }, `${label}: natural intro completion did not hand off to driverSelect`);
+  assert.deepEqual(introCase.afterSkip, {
+    activeMidReplay: true, active: false, passActive: false, driverSelectVisible: true,
+  }, `${label}: replay + skip did not return cleanly to driverSelect`);
+  console.log(`${label} intro-prologue 6-act contract: ok`);
+
   await stage(page, 'lighthouse-inspection');
   const lighthouse = await page.evaluate(() => window.__harness.lighthouseState());
   assert.deepEqual({

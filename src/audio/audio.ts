@@ -163,6 +163,7 @@ export class GameAudio {
   // Set only by the deliberate hidden/overlay silence path; blocks the
   // self-heal retry until an explicit resume gesture has restored the mix.
   private expectSilentUntilResume = false;
+  private prologueIsolated = false;
   private resumeTimeouts = 0;
   private unsoundedTime = 0;
 
@@ -316,6 +317,40 @@ export class GameAudio {
   toggleMute(): boolean {
     this.setSettings({ muted: !this.settings.muted });
     return this.settings.muted;
+  }
+
+  /** Isolate main rock score & vehicle beds while the cinematic prologue owns audio. */
+  setPrologueIsolated(isolated: boolean): void {
+    if (this.prologueIsolated === isolated) return;
+    this.prologueIsolated = isolated;
+    if (isolated) {
+      this.musicElement?.pause();
+      if (this.ctx && this.musicBus) {
+        this.musicBus.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.musicBus.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
+      }
+      return;
+    }
+    this.applyMix(0.18);
+    if (this.scene !== 'hidden' && (this.scoreArmed || this.readyMusicActive)) {
+      this.ensureMusicPlaying();
+    }
+  }
+
+  getAudioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  getPrologueDestination(): AudioNode | null {
+    return this.master;
+  }
+
+  isAudioUnlocked(): boolean {
+    return Boolean(this.ctx && this.ctx.state === 'running');
+  }
+
+  isMutedOrSilent(): boolean {
+    return this.settings.muted || this.settings.master <= 0.001;
   }
 
   setScene(scene: GameAudioScene): void {
@@ -1627,6 +1662,7 @@ export class GameAudio {
   }
 
   private sceneMusicLevel(): number {
+    if (this.prologueIsolated) return 0;
     const countdownMusic = this.countdownStageValue === 3 ? 0.08
       : this.countdownStageValue === 2 ? 0.18
         : 0.34;
@@ -1725,7 +1761,7 @@ export class GameAudio {
 
   private ensureMusicPlaying(): void {
     const media = this.musicElement;
-    if (!media || (!this.scoreArmed && !this.readyMusicActive) || this.musicFailed || document.hidden || this.scene === 'hidden' || this.settings.muted) return;
+    if (!media || this.prologueIsolated || (!this.scoreArmed && !this.readyMusicActive) || this.musicFailed || document.hidden || this.scene === 'hidden' || this.settings.muted) return;
     void media.play().catch(() => {
       // Autoplay refusal is expected until the next explicit pointer/key gesture.
     });

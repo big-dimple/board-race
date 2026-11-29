@@ -72,6 +72,18 @@ export interface TypographyPassLike {
   warmup?(renderer: THREE.WebGLRenderer): void;
 }
 
+export interface IntroProloguePassLike {
+  readonly active: boolean;
+  readonly needsLiveScene: boolean;
+  render(
+    renderer: THREE.WebGLRenderer,
+    liveTex: THREE.Texture | null,
+    dst: THREE.WebGLRenderTarget | null,
+    width: number,
+    height: number,
+  ): void;
+}
+
 export interface PostPipeline {
   render(): void;
   renderToTexture(): THREE.Texture;
@@ -83,6 +95,7 @@ export interface PostPipeline {
   setMeniscusState(state: MeniscusState): void;
   setTransitionDirector(td: TransitionDirector | null): void;
   setTypographyPass(pass: TypographyPassLike | null): void;
+  setIntroProloguePass(pass: IntroProloguePassLike | null): void;
   setReplayOptics(active: boolean, slowMo01?: number): void;
   getGradedTarget(): THREE.WebGLRenderTarget;
   warmup(renderer: THREE.WebGLRenderer): void;
@@ -651,6 +664,7 @@ export function createPostPipeline(
   let meniscusPass: MeniscusPassLike | null = layers.meniscusPass ?? null;
   let transitionDirector: TransitionDirector | null = layers.transitionDirector ?? null;
   let typographyPass: TypographyPassLike | null = layers.typographyPass ?? null;
+  let introProloguePass: IntroProloguePassLike | null = null;
   let meniscusState: MeniscusState = { submersion: 0, wetLens: 0, wetElapsed: 0 };
   const resolvedMeniscusParams: MeniscusPassParams = {
     submersion: 0,
@@ -680,7 +694,11 @@ export function createPostPipeline(
   let disposed = false;
 
   const renderPipeline = (toScreen: boolean): THREE.Texture => {
-    prePass.render(renderer, scene, camera);
+    const introActive = Boolean(introProloguePass?.active);
+    const introNeedsLive = Boolean(introActive && introProloguePass?.needsLiveScene);
+    if (!introActive || introNeedsLive) {
+      prePass.render(renderer, scene, camera);
+    }
 
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
@@ -695,6 +713,23 @@ export function createPostPipeline(
       renderer.autoClear = false;
       renderer.toneMapping = THREE.NoToneMapping;
       renderer.setScissorTest(false);
+
+      if (introActive && !introNeedsLive && introProloguePass) {
+        if (toScreen) {
+          if (!presentParked) {
+            presentTarget.setSize(2, 2);
+            presentParked = true;
+          }
+          introProloguePass.render(renderer, null, null, dw, dh);
+          return gradedTarget.texture;
+        }
+        if (presentParked || presentTarget.width !== dw || presentTarget.height !== dh) {
+          presentTarget.setSize(dw, dh);
+          presentParked = false;
+        }
+        introProloguePass.render(renderer, null, presentTarget, dw, dh);
+        return presentTarget.texture;
+      }
 
       renderer.setRenderTarget(hdrTarget);
       renderer.setViewport(0, 0, dw, dh);
@@ -790,6 +825,23 @@ export function createPostPipeline(
       cu.uReplayOptics.value = replayOpticsBlend;
       cu.uReplaySlowMo.value = replaySlowMo01;
       compositePass.render(renderer, gradedTarget, dw, dh);
+
+      if (introActive && introNeedsLive && introProloguePass) {
+        if (toScreen) {
+          if (!presentParked) {
+            presentTarget.setSize(2, 2);
+            presentParked = true;
+          }
+          introProloguePass.render(renderer, gradedTarget.texture, null, dw, dh);
+          return gradedTarget.texture;
+        }
+        if (presentParked || presentTarget.width !== dw || presentTarget.height !== dh) {
+          presentTarget.setSize(dw, dh);
+          presentParked = false;
+        }
+        introProloguePass.render(renderer, gradedTarget.texture, presentTarget, dw, dh);
+        return presentTarget.texture;
+      }
 
       let presentInputTex = gradedTarget.texture;
       if (transitionDirector?.active) {
@@ -945,6 +997,9 @@ export function createPostPipeline(
     },
     setTypographyPass(pass: TypographyPassLike | null): void {
       typographyPass = pass;
+    },
+    setIntroProloguePass(pass: IntroProloguePassLike | null): void {
+      introProloguePass = pass;
     },
     setReplayOptics(active: boolean, slowMo01 = 0): void {
       replayOpticsActive = active;

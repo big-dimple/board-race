@@ -10,7 +10,9 @@ export type GameEventName =
   | 'continue_game'
   | 'duo_interaction'
   | 'duo_elimination'
-  | 'honor_award';
+  | 'honor_award'
+  | 'intro_prologue_start'
+  | 'intro_prologue_end';
 
 const STORAGE_KEY = 'board-race:events:v1';
 const MAX_EVENTS = 80;

@@ -1,6 +1,6 @@
 # Board Race 开发交接
 
-- **当前工作包**: 终点站（Final Station）圈序激活、擦柱免淘汰（`spared`）脱节与折返续赛对齐修复
+- **当前工作包**: 26 秒六幕玩梗开场序幕（`《2026 · 跑分已死，下海决胜》`）— GLSL3 多幕视觉管线、48 kHz 过程式声场、Co-Breathing 交互与全端自适应
 
 ## 已完成与实测结果
 - **3D 开场海域环拍与选角交互联动**：
@@ -43,6 +43,24 @@
 - **新增回归契约与实测**：
   - 在 [`src/main.ts`](../src/main.ts) 新增 `finalSparedCircuitCase`（4 场景：途中 `spared` 第 7 门激活结算、第 7 门本身 `spared` 翻滚期激活结算、宽距冲出+过第 1 门+逆向折返过线+续赛第 1 门对齐、第 2 轮起点未误激活且第 7 门正确激活）并接入 [`harness/screenshot.mjs`](../harness/screenshot.mjs)；
   - 修改后全量通过 `npx tsc --noEmit && npm run build`（`505ms`）、`npm run verify:smoke`（双端含 `finalSparedCircuitCase`、`desktop frameMs=10.20ms`、`mobile frameMs=7.42ms`）、`npm run verify:team`、`npm run verify:collision`、`npm run verify:portrait`（5/5）、`node harness/missile-portrait.mjs`（8/8）。
+
+## 26 秒六幕玩梗开场序幕（`2026 · 跑分已死，下海决胜`）
+- **六幕戏剧结构与叙事视觉（[introProloguePass.ts](../src/cel/introProloguePass.ts)、[introPrologue.ts](../src/hud/introPrologue.ts)、[introPrologue.css](../src/hud/introPrologue.css)）**：
+  - **Act 1 (`0.0s–5.4s` · `BENCHMARK_RIG`)**：冷蓝 SOTA 跑分控制台网格、三尺度波前与脉冲仪表环；吐槽 2026 年大模型「PPT 99.9%，真本事全在服务器繁忙」，指针悬停可拓出一圈暖金静态区。
+  - **Act 2 (`5.4s–11.4s` · `FLAPS_ROLLCALL`)**：12 行对角机械翻牌屏（携带 `GLM 盛唐俊杰 / ChatGPT 山姆傲慢 / Gemini 美国豆包 / Kimi KK / Claude 打你嗷 / DeepSeek 梁圣梁子` 六色铭牌条纹），将虚高跑分一页页掀翻，露出远处碧蓝海域日出。
+  - **Act 3 (`11.4s–17.2s` · `TURBINE_VORTEX`)**：Gargantua 级青金多普勒水涡事件视界 + 导弹战术准星刻度 + 径向浪花速度线；宣告「没有对齐税，没有降智，擦柱不死叫身残志坚，三飞封神才配叫猛男」。
+  - **Act 4 (`17.2s–21.8s` · `PORTAL_CORRIDOR`)**：5 层（低配档 3 层）对数深度海上水门长廊透出实时 3D 海面与 6 艘赛艇实景，使用解析像素足迹 `aaRule` 杜绝循环内 `fwidth()` D3D11 告警。
+  - **Act 5 (`21.8s–23.6s` · `VACUUM_SLIT`)**：纵向快门压缩坍缩为一根微颤水平光弦并维持 `1.0s` 静默留白，最后中心白金点亮爆燃。
+  - **Act 6 (`23.6s–26.0s` · `DAYBREAK_BREACH`)**：24-tap 黄金角猫眼 Vogel 散景拉焦叠加海面晨光晕染与圆环散景，平稳交棒至「是男人，就飞三次。」与发车格实景。
+- **渲染零冗余与 D3D11 安全约束（[postPipeline.ts](../src/cel/postPipeline.ts)）**：
+  - 挂接 `IntroProloguePassLike`；前 3 幕（`needsLiveScene === false`）直接短路跳过 `PrePass`、3D 主场景、描边与泛光；第 4–6 幕复用主流程 `gradedTarget` 后按幕混合 Blender AgX / ACES 色调映射与三角时间抖动；全着色器以 `sq()` 替代可能出现负底数的 `pow(..., 2.0)`，实测 D3D11 ZERO `NaN` / ZERO 告警。
+- **手势合规 48 kHz 过程式声场与 Co-Breathing 交互（[introPrologueAudio.ts](../src/audio/introPrologueAudio.ts)、[audio.ts](../src/audio/audio.ts)）**：
+  - 复用 [`cinemaAudio.ts`](../src/audio/cinemaAudio.ts) DSP 原语与共轭对称 IFFT PADsynth，构造 4 轨谐波底噪、`2.2s` Hall 卷积混响与分幕打击/翻牌/晶铃/点火瞬态；提供 `setPrologueIsolated()` 隔离选角摇滚乐，未解锁时非阻塞展示「点击开启 48kHz 引擎声场」胶囊并在首次交互或异步解锁后自动贴合对齐时间轴。
+  - 支持鼠标/触控视线偏移牵引、轻点涟漪+音阶回应、按住 `>=180ms` 放慢时光至 `0.35×`，以及右上角 `跳过序幕 ›` 与双按 `Esc`、`prefers-reduced-motion: reduce`（`7.5s` 温和版）、`?intro=0|1` 参数控制；并在 [`teamExperience.ts`](../src/hud/teamExperience.ts) 与 [`driverSelect.ts`](../src/hud/driverSelect.ts) 暴露柔和的重播序幕入口。
+- **自动化与真机 GPU 验收**：
+  - [`src/main.ts`](../src/main.ts) 新增 `introPrologueCase` 六幕状态机+自然完赛+重播跳过契约，已接入 [`harness/screenshot.mjs`](../harness/screenshot.mjs)；[`harness/portrait.mjs`](../harness/portrait.mjs) 与 [`harness/kickstart.mjs`](../harness/kickstart.mjs) 同步覆盖真实首屏序幕跳过入局流；
+  - 构建与全量测试通过：`npx tsc --noEmit && npm run build`（`661ms`）、`npm run verify:smoke`、`npm run verify:audio`、`npm run verify:collision`、`node harness/missile-portrait.mjs`（8/8）、`npm run verify:team`、`npm run verify:portrait`（5/5）、`node harness/kickstart.mjs`（14/14）；
+  - Windows Edge（Intel UHD 630 Direct3D11，1440×900 / 390×844 / 844×390）14 张真机抓图目检通过，0 `pageerror` / 0 `console.error` / 0 序幕着色器告警。
 
 ## 遗留风险与唯一后续
 - 浏览器自动化仍基于 WSL Chromium/SwiftShader 与 Windows Edge 桌面硬件 GPU，**实体手机（OnePlus 15 Chrome / iOS Safari）实机帧率、安全区与长时发热**待实机线上回归确认。

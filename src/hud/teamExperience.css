@@ -34,7 +34,30 @@
 }
 
 .team-mode-head,
-.team-save-head { width: min(960px, 88vw); margin-bottom: 20px; }
+.team-save-head { position: relative; width: min(960px, 88vw); margin-bottom: 20px; }
+.team-replay-intro-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 1px solid rgba(45, 228, 224, .34);
+  border-radius: 999px;
+  background: rgba(8, 18, 42, .66);
+  color: rgba(232, 252, 255, .92);
+  font: 700 12px/1 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
+  letter-spacing: .06em;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.team-replay-intro-btn:hover,
+.team-replay-intro-btn:focus-visible {
+  border-color: var(--team-cyan);
+  background: rgba(14, 34, 68, .88);
+  color: #ffffff;
+  transform: translateY(-1px);
+  outline: none;
+}
 .team-mode-title,
 .team-save-title { margin: 5px 0 0; font-size: clamp(34px, 5.4vh, 62px); line-height: .94; letter-spacing: 0; }
 .team-mode-copy { margin: 12px 0 0; color: rgba(244, 247, 239, .74); font: 600 15px/1.4 Arial, sans-serif; }
