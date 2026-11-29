@@ -559,6 +559,27 @@ async function verifyMode(browser, mobile) {
     console.log(`${label} final continue rank: place ${continueRank.atFinish.place} -> ` +
       `${continueRank.afterContinue.place} progress ${continueRank.atFinish.progress} -> ` +
       `${continueRank.afterContinue.progress} (rival ${continueRank.afterContinue.bestRivalProgress})`);
+
+    const sparedCircuit = await page.evaluate(() => window.__harness.finalSparedCircuitCase());
+    assert.deepEqual(sparedCircuit.sparedMidLap, {
+      armedAtGate7: true, finished: true, phase: 'finished', flightsCleared: 6,
+    }, `${label}: Final failed to arm/settle on Gate 7 after an earlier spared clip: ${JSON.stringify(sparedCircuit)}`);
+    assert.deepEqual(sparedCircuit.sparedFinalGate, {
+      armedMidTumble: true, finished: true, phase: 'finished', flightsCleared: 6,
+    }, `${label}: Final failed to arm/settle on a spared Gate 7 clip: ${JSON.stringify(sparedCircuit)}`);
+    assert.deepEqual(sparedCircuit.turnaround, {
+      finishedWideBypass: false,
+      backwardsFinished: true,
+      backwardsPhase: 'finished',
+      cursorAfterContinue: 7,
+      cursorMod: 0,
+      flightsClearedAfterContinue: 8,
+      finalArmedAfterContinue: false,
+    }, `${label}: turnaround finish or post-continue Gate 1 alignment failed: ${JSON.stringify(sparedCircuit)}`);
+    assert.deepEqual(sparedCircuit.round2Spared, {
+      armedAtRound2Start: false, armedAtRound2Gate7: true, finished: true, phase: 'finished',
+    }, `${label}: Round 2 Final failed to arm/settle at Gate 7: ${JSON.stringify(sparedCircuit)}`);
+    console.log(`${label} final spared-circuit & turnaround: ok`);
   }
 
   await stage(page, 'lighthouse-inspection');

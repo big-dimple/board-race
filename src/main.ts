@@ -138,7 +138,7 @@ const MOBILE_DEVICE = params.has('mobile') || navigator.maxTouchPoints > 0 ||
 // Harness scenarios default to endless racing so long evidence runs never
 // freeze on an AI-earned finale; `harnessFinalArm=1` opts back into the real
 // arming path so full-pipeline finale soaks can run headless.
-const harnessEndlessMode = HARNESS && !params.has('harnessFinalArm');
+let harnessEndlessMode = HARNESS && !params.has('harnessFinalArm');
 // The opening round follows the player's local clock (night = 18:00–05:59);
 // harness runs stay on a fixed day seed so screenshots never depend on the
 // host clock. `?tod=day|night` overrides both.
@@ -709,6 +709,25 @@ let freshStartPending = false;
 let medalElapsed = 0;
 let finaleElapsed = 0;
 let finalePresentation = false;
+let armedFinalCircuit = 0;
+const finalContinueSample: CourseSample = {
+  u: 0,
+  distance: 0,
+  point: new THREE.Vector3(),
+  tangent: new THREE.Vector3(),
+  routeId: 'surface',
+};
+
+function completedFlightCircuit(state: Boat['state'], routeCount: number): number {
+  const safeCount = Math.max(1, routeCount);
+  const byCursor = Math.floor(state.flightRouteCursor / safeCount);
+  const sparedFinalGate = state.flightRouteState === 'failed' &&
+    Boolean(state.flightFailure?.spared) &&
+    state.flightFailure?.routeSlot === safeCount - 1
+    ? Math.floor(state.flightRouteCursor / safeCount) + 1
+    : 0;
+  return Math.max(byCursor, sparedFinalGate);
+}
 // Keep the result beats separate: the honor wall is opened only after the
 // Final Station cinematic has been dismissed.
 let honorReviewPending = false;
@@ -1478,6 +1497,30 @@ function startResumeCountdown(): void {
 /** Resume the same run after the accolade wall without resetting flight progress. */
 function startNextRaceRound(): void {
   if (!race.startFinalContinueCountdown()) return;
+  const routeCount = Math.max(1, course.flightRoutes.length);
+  const gate1EntryU = course.flightRoutes[0]?.entryU ?? 0.06;
+  for (let id = 0; id < boats.length; id++) {
+    if (!isHumanRacer(id) || race.racers[id]?.eliminated) continue;
+    const boat = boats[id];
+    const st = boat.state;
+    const circuit = Math.max(1, Math.floor(st.flightRouteCursor / routeCount));
+    armedFinalCircuit = Math.max(armedFinalCircuit, circuit);
+    const surfaceU = course.sample(st.position, finalContinueSample, 'surface').u;
+    // After a turnaround finish behind u = 0 (passing Gate 1 -> crossing back
+    // over FINAL), realign cursor to the start of the circuit so Gate 1 is
+    // live again when driving forward, while keeping flightsCleared intact.
+    if ((surfaceU >= 0.978 || surfaceU < gate1EntryU) && st.flightRouteCursor % routeCount !== 0) {
+      st.flightRouteCursor = circuit * routeCount;
+      if (st.flightRouteState !== 'idle') {
+        st.flightRouteState = 'idle';
+        st.flightRouteIndex = -1;
+        st.flightGateProgress = 0;
+        st.flightRouteFailReason = 'none';
+        st.flightFailure = null;
+      }
+      course.resetFlightTrackingForBoat(boat);
+    }
+  }
   if (!HARNESS) {
     transitionDirector.start('daybreak', pipeline.getGradedTarget());
     audio.playTransition('daybreak');
@@ -1948,6 +1991,7 @@ function resetRace(): void {
   excellentRecordedThisRun = false;
   previousChallengeTier = 'unqualified';
   finalePresentation = false;
+  armedFinalCircuit = 0;
   finaleElapsed = 0;
   honorReviewPending = false;
   finaleCapture = null;
@@ -3241,16 +3285,22 @@ function step(dt: number, _t: number, present: boolean): void {
       }
     }
   }
-  let armedFinalThisStep = false;
-  let armedFinalFlights = 0;
-  if (racing && !harnessEndlessMode && race.phase === 'racing') {
-    for (const passedId of playerPassedFlights) {
-      const flights = boats[passedId].state.flightsCleared;
-      if (flights > 0 && flights % course.flightRoutes.length === 0 &&
-          !(flights === 3 && race.challengeTier === 'unqualified') && race.armFinale()) {
+  if (racing && !harnessEndlessMode && race.phase === 'racing' && !race.finalStationArmed) {
+    const routeCount = Math.max(1, course.flightRoutes.length);
+    for (let id = 0; id < 2; id++) {
+      if (!isHumanRacer(id)) continue;
+      const racer = race.racers[id];
+      if (!racer || racer.eliminated || racer.finished) continue;
+      const st = boats[id].state;
+      const circuit = completedFlightCircuit(st, routeCount);
+      if (circuit > armedFinalCircuit && st.flightsCleared > 0 &&
+          !(st.flightsCleared === 3 && race.challengeTier === 'unqualified') &&
+          race.armFinale()) {
+        armedFinalCircuit = circuit;
         course.armFinalStation();
-        armedFinalThisStep = true;
-        armedFinalFlights = flights;
+        pipeline.pulse('finish', 0.55);
+        trackGameEvent('final_station_armed', { run: currentRun, flights: st.flightsCleared, elapsed: race.raceTime });
+        break;
       }
     }
   }
@@ -3337,14 +3387,6 @@ function step(dt: number, _t: number, present: boolean): void {
           boats[passedId].applyGoldenBoost(3.0);
         }
       }
-    } else if (armedFinalThisStep && flights === armedFinalFlights) {
-      armedFinalThisStep = false;
-      // No center-screen celebration here: the radio already announces the
-      // seventh flight and the medal/finale ceremony owns the celebration
-      // beat once the portal is crossed.
-      tower.announceFlight(flights, pass.bestFlights);
-      pipeline.pulse('finish', 0.55);
-      trackGameEvent('final_station_armed', { run: currentRun, flights, elapsed: race.raceTime });
     }
   }
   if (duoMode && race.phase === 'racing') {
@@ -4095,6 +4137,7 @@ interface Harness {
   finaleHonorSequenceCase(leaveVisible?: boolean, testAutoContinue?: boolean): Record<string, unknown>;
   finaleAutoFlowCase(): Record<string, unknown>;
   finalContinueRankCase(): Record<string, unknown>;
+  finalSparedCircuitCase(): Record<string, unknown>;
   singleHonorCase(leaveVisible?: boolean): Record<string, unknown>;
   buoyState(): ReturnType<Course['buoyDebugStates']>;
   buoyCase(): Record<string, number | boolean>;
@@ -5346,6 +5389,195 @@ function runPostSetRankCase(): Record<string, unknown> {
     };
   } finally {
     resetRace();
+  }
+}
+
+/**
+ * End-to-end regression for Final Station circuit qualification, spared-pillar
+ * cursor/clear desync, backwards turnaround crossing, and Round-2 continue cursor alignment.
+ */
+function runFinalSparedCircuitCase(): Record<string, unknown> {
+  const prevEndless = harnessEndlessMode;
+  harnessEndlessMode = false;
+  const routeCount = Math.max(1, course.flightRoutes.length);
+  const center = course.pointAt(0, new THREE.Vector3());
+  const forward = course.tangentAt(0, new THREE.Vector3()).normalize();
+  const right = new THREE.Vector3(forward.z, 0, -forward.x).normalize();
+
+  const stageAtPlane = (planeM: number, lateralM = 0): void => {
+    const point = center.clone().addScaledVector(forward, planeM).addScaledVector(right, lateralM);
+    boats[0].setCollisionTestMotion(
+      point.x, point.z, Math.atan2(forward.x, forward.z), 0, 0,
+    );
+  };
+
+  const resetBoatToIdle = (cleared: number, cursor: number): void => {
+    const st = boats[0].state;
+    st.flightPhase = 'surface';
+    st.airborne = false;
+    st.flightRouteState = 'idle';
+    st.flightRouteIndex = -1;
+    st.flightGateProgress = 0;
+    st.flightRouteFailReason = 'none';
+    st.flightFailure = null;
+    st.flightsCleared = cleared;
+    st.flightRouteCursor = cursor;
+  };
+
+  try {
+    // 1. One earlier spared hit (`cleared = 5, cursor = 6`) -> clearing Gate 7
+    // completes the 7-gate circuit (`cleared = 6, cursor = 7`) and MUST arm
+    // Final before crossing u = 0, then settle cleanly on crossing.
+    resetRace();
+    race.setPlayerIds([0]);
+    startFreshCountdown();
+    advanceUntil(() => race.phase === 'racing', 8);
+    loop.advance(1 / 60);
+    const armedAtRound2Start = race.finalStationArmed || course.finalStationArmed();
+    stageAtPlane(-1.2, 0);
+    resetBoatToIdle(routeCount - 2, routeCount - 1);
+    course.syncFlightTrackingAfterCollisions(boats);
+    race.syncCollisionCorrections();
+    boats[0].state.flightRouteState = 'active';
+    boats[0].state.flightRouteIndex = routeCount - 1;
+    boats[0].completeFlightRoute(routeCount - 1, routeCount - 1);
+    boats[0].state.flightPhase = 'surface';
+    boats[0].state.airborne = false;
+    loop.advance(1 / 60);
+    const armedAtGate7 = race.finalStationArmed && course.finalStationArmed();
+    stageAtPlane(1.0, 0);
+    loop.advance(1 / 60);
+    const sparedMidLap = {
+      armedAtGate7,
+      finished: race.racers[0].finished,
+      phase: race.phase,
+      flightsCleared: boats[0].state.flightsCleared,
+    };
+
+    // 2. Spared pillar clip ON Gate 7 itself (`cleared = 6, cursor = 6`) arms
+    // mid-tumble and finishes cleanly across the Final portal.
+    resetRace();
+    race.setPlayerIds([0]);
+    startFreshCountdown();
+    advanceUntil(() => race.phase === 'racing', 8);
+    stageAtPlane(-1.2, 0);
+    resetBoatToIdle(routeCount - 1, routeCount - 1);
+    course.syncFlightTrackingAfterCollisions(boats);
+    race.syncCollisionCorrections();
+    boats[0].state.flightPhase = 'cruise';
+    boats[0].state.airborne = true;
+    boats[0].state.flightClearance = 6;
+    boats[0].state.flightRouteState = 'active';
+    boats[0].state.flightRouteIndex = routeCount - 1;
+    boats[0].applyFlightRouteMiss({
+      reason: 'gate_left',
+      flightNumber: routeCount,
+      routeSlot: routeCount - 1,
+      flightsCleared: routeCount - 1,
+      gatesPassed: 0,
+      gateCount: 1,
+      targetGate: 1,
+      routeU: 0.9575,
+      lateralOffsetM: 6,
+      lateralLimitM: 5.775,
+      corridorDistanceM: null,
+      clearanceM: 6,
+      spared: true,
+    });
+    loop.advance(1 / 60);
+    const armedMidTumble = race.finalStationArmed && course.finalStationArmed();
+    stageAtPlane(1.0, 0);
+    loop.advance(1 / 60);
+    const sparedFinalGate = {
+      armedMidTumble,
+      finished: race.racers[0].finished,
+      phase: race.phase,
+      flightsCleared: boats[0].state.flightsCleared,
+    };
+
+    // 3. Overshoot wide past u = 0, pass Gate 1 (`cursor = 8, cleared = 8`),
+    // turn around backwards across u = 0 -> MUST finish, and Continue must
+    // align `flightRouteCursor` back to 7 (`% 7 === 0`, Gate 1 live again).
+    resetRace();
+    race.setPlayerIds([0]);
+    startFreshCountdown();
+    advanceUntil(() => race.phase === 'racing', 8);
+    stageAtPlane(-1.2, 20);
+    resetBoatToIdle(routeCount - 1, routeCount - 1);
+    course.syncFlightTrackingAfterCollisions(boats);
+    race.syncCollisionCorrections();
+    boats[0].state.flightRouteState = 'active';
+    boats[0].state.flightRouteIndex = routeCount - 1;
+    boats[0].completeFlightRoute(routeCount - 1, routeCount - 1);
+    boats[0].state.flightPhase = 'surface';
+    boats[0].state.airborne = false;
+    loop.advance(1 / 60);
+    boats[0].settleFlightRoute();
+    stageAtPlane(1.0, 20);
+    loop.advance(1 / 60);
+    const finishedWideBypass = race.racers[0].finished;
+    // Clear Gate 1 (`cursor: 7 -> 8, cleared: 7 -> 8`)
+    boats[0].state.flightRouteState = 'active';
+    boats[0].state.flightRouteIndex = 0;
+    boats[0].completeFlightRoute(0, routeCount);
+    boats[0].state.flightPhase = 'surface';
+    boats[0].state.airborne = false;
+    loop.advance(1 / 60);
+    boats[0].settleFlightRoute();
+    // Now turn around across u = 0 backwards inside the gate!
+    stageAtPlane(1.2, 0);
+    course.syncFlightTrackingAfterCollisions(boats);
+    race.syncCollisionCorrections();
+    stageAtPlane(-1.0, 0);
+    loop.advance(1 / 60);
+    const backwardsFinished = race.racers[0].finished;
+    const backwardsPhase = race.phase;
+    startNextRaceRound();
+    const cursorAfterContinue = boats[0].state.flightRouteCursor;
+    const flightsClearedAfterContinue = boats[0].state.flightsCleared;
+    const finalArmedAfterContinue = race.finalStationArmed || course.finalStationArmed();
+
+    // 4. Round 2 with 1 spared hit (`cursor = 13, cleared = 12`): completing Round 2
+    // Gate 7 (`cursor = 14, cleared = 13`) must arm Round 2 Final at Gate 7!
+    advanceUntil(() => race.phase === 'racing', 8);
+    stageAtPlane(-1.2, 0);
+    resetBoatToIdle(routeCount * 2 - 2, routeCount * 2 - 1);
+    course.syncFlightTrackingAfterCollisions(boats);
+    race.syncCollisionCorrections();
+    boats[0].state.flightRouteState = 'active';
+    boats[0].state.flightRouteIndex = routeCount - 1;
+    boats[0].completeFlightRoute(routeCount - 1, routeCount * 2 - 1);
+    boats[0].state.flightPhase = 'surface';
+    boats[0].state.airborne = false;
+    loop.advance(1 / 60);
+    const armedAtRound2Gate7 = race.finalStationArmed && course.finalStationArmed();
+    stageAtPlane(1.0, 0);
+    loop.advance(1 / 60);
+    const round2Spared = {
+      armedAtRound2Start,
+      armedAtRound2Gate7,
+      finished: race.racers[0].finished,
+      phase: race.phase,
+    };
+
+    return {
+      sparedMidLap,
+      sparedFinalGate,
+      turnaround: {
+        finishedWideBypass,
+        backwardsFinished,
+        backwardsPhase,
+        cursorAfterContinue,
+        cursorMod: cursorAfterContinue % routeCount,
+        flightsClearedAfterContinue,
+        finalArmedAfterContinue,
+      },
+      round2Spared,
+    };
+  } finally {
+    harnessEndlessMode = prevEndless;
+    resetRace();
+    race.setPlayerIds([0]);
   }
 }
 
@@ -7616,6 +7848,7 @@ if (HARNESS) {
     finaleHonorSequenceCase: runFinaleHonorSequenceCase,
     finaleAutoFlowCase: runFinaleAutoFlowCase,
     finalContinueRankCase: runFinalContinueRankCase,
+    finalSparedCircuitCase: runFinalSparedCircuitCase,
     singleHonorCase: runSingleHonorCase,
     buoyState: () => course.buoyDebugStates(),
     buoyCase: runBuoyCase,

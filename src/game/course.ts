@@ -105,8 +105,8 @@ export const SURFACE_ROUTE_FAIL_DISTANCE_M = 42;
 // corridor span before splashdown. Keep in sync with boat TUNING
 // (flightSpool 0.12 + flightAscend 0.52 + cruise 5.10 + flightDescend 0.78).
 const FLIGHT_ENVELOPE_TOTAL_S = 6.52;
-const FINAL_PORTAL_HALF_WIDTH_M = 15.0;
-const FINAL_PORTAL_AIR_HALF_WIDTH_M = 16.5;
+const FINAL_PORTAL_HALF_WIDTH_M = 16.5;
+const FINAL_PORTAL_AIR_HALF_WIDTH_M = 17.5;
 const FINAL_PORTAL_MAX_STEP_M = 4;
 /** A continuous boat may settle a missed crossing only within this past-plane window. */
 const FINAL_PORTAL_MISSED_MAX_M = 14;
@@ -2156,7 +2156,7 @@ export class Course implements ICourse {
     // for Final, the branch is optional, so do not steer the camera off the
     // player's chosen water route until an actual launch commits the branch.
     if (st.flightPhase === 'surface') {
-      if (st.flightCharges <= 0 || st.flightsCleared >= FLIGHT_ROUTES.length) return false;
+      if (st.flightCharges <= 0 || this.hasCompletedFlightCircuit(st)) return false;
     } else if (st.flightRouteState !== 'active' && this.playerLaunchCommittedRoute !== slot) {
       return false;
     }
@@ -2452,6 +2452,11 @@ export class Course implements ICourse {
         visible,
       }];
     });
+  }
+
+  private hasCompletedFlightCircuit(st: IBoat['state']): boolean {
+    return st.flightsCleared >= FLIGHT_ROUTES.length ||
+      (st.flightRouteCursor >= FLIGHT_ROUTES.length && st.flightsCleared > 0);
   }
 
   armFinalStation(): void {
@@ -2754,7 +2759,7 @@ export class Course implements ICourse {
     out.orphan = 0;
     out.doomed = 0;
     // A qualified boat no longer risks no_launch; its launches are always legal.
-    if (st.flightsCleared >= FLIGHT_ROUTES.length) return;
+    if (this.hasCompletedFlightCircuit(st)) return;
     const spanStartU = def.entryU - FLIGHT_ATTEMPT_EARLY_U;
     const spanEndU = def.exitU + 0.006;
     const deadlineU = def.gateUs[0] - FLIGHT_GATE_BYPASS_U;
@@ -3058,7 +3063,7 @@ export class Course implements ICourse {
       // never shoved into an attempt it did not launch: cruising through the
       // launch span after qualifying is free, it may still launch a real route
       // whenever it wants, and the portal stays open to it.
-      const earnedEveryRoute = st.flightsCleared >= FLIGHT_ROUTES.length;
+      const earnedEveryRoute = this.hasCompletedFlightCircuit(st);
       if (!earnedEveryRoute && !flightActive && st.flightRouteState === 'idle' && insideAttemptSpan &&
           _routeSample.distance < SURFACE_ROUTE_FAIL_DISTANCE_M &&
           surfaceU >= def.gateUs[0] - FLIGHT_GATE_BYPASS_U) {

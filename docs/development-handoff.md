@@ -1,6 +1,6 @@
 # Board Race 开发交接
 
-- **当前工作包**: 手机横屏主视线保护与 HUD 边缘收纳 (`Phase 9`，竖屏与 PC 端保持零改动)
+- **当前工作包**: 终点站（Final Station）圈序激活、擦柱免淘汰（`spared`）脱节与折返续赛对齐修复
 
 ## 已完成与实测结果
 - **3D 开场海域环拍与选角交互联动**：
@@ -29,6 +29,20 @@
   - 最终微调后复跑通过 `npx tsc --noEmit && npm run build`（`681ms`）、`npm run verify:smoke`（`smoke contract: OK`，`desktop frameMs=10.02ms`，`mobile-844x390 frameMs=8.66ms`）、`node harness/missile-portrait.mjs`（8/8 含 `queue-844x390`）、`npm run verify:portrait`（5/5 竖屏零回归）；
   - 修改前全套同步跑通 `verify:portrait-overlays`、`portrait-controls.mjs`、`kickstart.mjs`、`verify:collision`；
   - Windows Edge（Intel UHD 630 D3D11 WebGL2，`844×390`）实景抓图 8 场景（字幕/警告叠加/起飞提示/续航反馈/撞柱/导弹/新手引导/车队广播）全部通过几何与目视验收。
+
+## 终点站（Final Station）圈序激活与折返容错修复
+- **根因排查结论**：
+  1. **「身残志坚（`spared`）」擦柱后游标与净过门数脱节**：[`src/game/boat.ts`](../src/game/boat.ts) 的 `recoverFailedFlightRoute()` 会递增 `flightRouteCursor` 但不增加 `flightsCleared`。当玩家在某轮出现过一次 `spared` 擦柱免淘汰、飞过第 7 门到达 `u ≈ 0.96` 时，`flightRouteCursor = 7` 但 `flightsCleared = 6`；旧逻辑只在 `flightsCleared % 7 === 0` 时激活 `FINAL` 并在 [`src/game/race.ts`](../src/game/race.ts) 校验 `flightsCleared >= 7`，导致过第 7 门后 `FINAL` 仍未激活、玩家直冲过终点线后被迫飞下一圈第 1 门才在身后激活 `FINAL`。
+  2. **第 7 门自身 `spared` 从未触发激活**：[`src/main.ts`](../src/main.ts) 在第 7 门擦柱 `spared` 时直接走恢复分支 `continue`，既不在翻滚期也不在落水时激活 `FINAL`。
+  3. **折返过线与续赛游标错位 & `no_launch` 误判**：过第 1 门（`cursor = 8`）后折返跨过 `FINAL` 进入下一轮时，`startNextRaceRound()` 未将起点线前的游标对齐回电路起点（`cursor % 7 === 0`），造成下一轮第 1 门失效；同时 [`src/game/course.ts`](../src/game/course.ts) 以 `flightsCleared >= 7` 判断可选分支，存在 `spared` 完赛后的 `no_launch` 误淘汰风险。
+- **修复与加固**：
+  - [`src/main.ts`](../src/main.ts)：新增圈数状态 `armedFinalCircuit` 与 `completedFlightCircuit()`，在每次跨过第 7 门完成一圈（含途中或第 7 门本身 `spared` 免淘汰且至少有 1 飞净过门）立即于第 7 门位置激活 `FINAL`（并在 `resetRace()` 正确清零）；`startNextRaceRound()` 在玩家处于起终点区域且游标偏离整圈边界时，保持 `flightsCleared` 不变并将 `flightRouteCursor` 重对齐至 `circuit * routeCount`（第 1 门即时恢复可用）。
+  - [`src/game/race.ts`](../src/game/race.ts)：`hasFinalQualification()` 在保留 `0` 过门 AI 绝不结算契约的同时，允许至少 1 飞净过门且 `flightRouteCursor >= routeCount`（或第 7 门 `spared` 翻滚中）的人类玩家过线结算。
+  - [`src/game/course.ts`](../src/game/course.ts)：新增 `hasCompletedFlightCircuit()` 统一可选起飞/死线判定，并将终点天门判定半宽由 `15.0m / 16.5m` 微扩至 `16.5m / 17.5m`（仍严格小于 `20m` 绕门拒判边界）。
+  - [`src/hud/hud.ts`](../src/hud/hud.ts)：第 7 门达成或 `FINAL` 已激活时不再误播「6 飞达成 · 迎战终点天门」。
+- **新增回归契约与实测**：
+  - 在 [`src/main.ts`](../src/main.ts) 新增 `finalSparedCircuitCase`（4 场景：途中 `spared` 第 7 门激活结算、第 7 门本身 `spared` 翻滚期激活结算、宽距冲出+过第 1 门+逆向折返过线+续赛第 1 门对齐、第 2 轮起点未误激活且第 7 门正确激活）并接入 [`harness/screenshot.mjs`](../harness/screenshot.mjs)；
+  - 修改后全量通过 `npx tsc --noEmit && npm run build`（`505ms`）、`npm run verify:smoke`（双端含 `finalSparedCircuitCase`、`desktop frameMs=10.20ms`、`mobile frameMs=7.42ms`）、`npm run verify:team`、`npm run verify:collision`、`npm run verify:portrait`（5/5）、`node harness/missile-portrait.mjs`（8/8）。
 
 ## 遗留风险与唯一后续
 - 浏览器自动化仍基于 WSL Chromium/SwiftShader 与 Windows Edge 桌面硬件 GPU，**实体手机（OnePlus 15 Chrome / iOS Safari）实机帧率、安全区与长时发热**待实机线上回归确认。

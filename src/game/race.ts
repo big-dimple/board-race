@@ -817,8 +817,17 @@ export class Race implements RaceView {
    */
   private hasFinalQualification(id: number): boolean {
     const routeCount = Math.max(1, this.course.flightRoutes.length);
-    const cleared = this.boats[id].state.flightsCleared;
-    return Number.isInteger(cleared) && cleared >= routeCount;
+    const st = this.boats[id].state;
+    const cleared = st.flightsCleared;
+    if (Number.isInteger(cleared) && cleared >= routeCount) return true;
+    // A human racer who survived one or more earlier gates via `spared` pillar
+    // contact advances `flightRouteCursor` through Gate 7 with fewer than
+    // `routeCount` clean passes, or finishes Gate 7 itself with a spared hit.
+    if (!this.playerIds.includes(id) || !Number.isInteger(cleared) || cleared <= 0) return false;
+    if (Number.isInteger(st.flightRouteCursor) && st.flightRouteCursor >= routeCount) return true;
+    return st.flightRouteState === 'failed' &&
+      Boolean(st.flightFailure?.spared) &&
+      st.flightFailure?.routeSlot === routeCount - 1;
   }
 
   private finishAtFinal(racer: RacerState, crossingFraction: number, dt: number): void {

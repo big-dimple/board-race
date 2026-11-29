@@ -904,6 +904,7 @@ export class HUD {
     this.seatFlightGateProgress[seat] = st.flightGateProgress;
     if (race.phase === 'racing' && st.flightRouteState !== this.seatFlightRouteState[seat]) {
       if (st.flightRouteState === 'passed') {
+        const completedSlot = st.flightRouteCursor > 0 ? (st.flightRouteCursor - 1) % 7 : -1;
         const flightNumber = st.flightsCleared <= 7 ? st.flightsCleared : ((st.flightsCleared - 1) % 7) + 1;
         if (flightNumber === 1) {
           this.enqueueImpact({
@@ -965,7 +966,7 @@ export class HUD {
             priority: 75,
             lane,
           });
-        } else if (flightNumber === 6) {
+        } else if (flightNumber === 6 && !race.finalStationArmed && completedSlot !== 6) {
           this.enqueueImpact({
             kind: 'route-clear',
             flight: 6,
