@@ -1,6 +1,6 @@
 # Board Race 开发交接
 
-- **当前工作包**: 3D 全息选角英雄舞台 · 工程遥测舱 · 手把手三层新手引导重构 (`Phase 8`)
+- **当前工作包**: 手机横屏主视线保护与 HUD 边缘收纳 (`Phase 9`，竖屏与 PC 端保持零改动)
 
 ## 已完成与实测结果
 - **3D 开场海域环拍与选角交互联动**：
@@ -18,6 +18,17 @@
   - 最终调整后复跑 `npm run verify:smoke`（`smoke contract: OK`，`desktop frameMs=10.78ms`、`mobile frameMs=8.22ms`）与 `npm run verify:portrait`（5/5 用例通过）；
   - 核心变更后全量跑通 `harness/kickstart.mjs`（14/14）、`harness/failure-review.mjs`（5/5）、`npm run verify:portrait-overlays`（25/25）、`node harness/missile-portrait.mjs`（8/8）、`npm run verify:team`、`npm run verify:collision`，全部 `exit 0`；
   - Windows Edge（Intel UHD 630 D3D11 WebGL2，1440×900 & 390×844）全套实拍截图目检通过，0 `pageerror` / 0 `console.error`。
+
+## Phase 9 手机横屏主视线保护
+- **改动范围**（仅作用于移动端横屏 `@media (pointer: coarse) and (orientation: landscape)` 及 `positionCoach()` 移动端横屏分支）：
+  - [`src/hud/hud.css`](../src/hud/hud.css)：文末新增 `@media (pointer: coarse) and (orientation: landscape)` 最终层，将通用字幕 `.hud-impact-copy`、逆行/偏航警告 `.hud-wrongway`、`撞柱·身残志坚` 卡片、`.hud-toasts` / `.hud-battle-sky` 压缩停靠至顶部边缘区（`y <= 80px`），取消新手引导黑屏暗角与斜穿连线，右缘收敛 `.hud-flight-prompt` 与 `.hud-missile-pip` / `.hud-missile-tutor`，保留 `flight-extend` 与 `missile-launch` 既有契约。
+  - [`src/hud/hud.ts`](../src/hud/hud.ts)：`positionCoach()` 新增 `landscapeMobile` 分支，将引导卡精准居中停泊在左上战况与右上按钮之间顶部（`height <= 56px`），竖屏与桌面端逻辑完全不动。
+  - [`src/hud/raceTower.css`](../src/hud/raceTower.css)：收窄横屏左侧排名与对称居中三列广播条（`224px`，实测 `right=250 <= 354px`）。
+  - [`src/core/mobileControls.css`](../src/core/mobileControls.css)：收紧横屏触屏手把手微指引胶囊（`drift` / `release` / `flight`）紧贴拇指圆键上方。
+- **Phase 9 最终实测**：
+  - 最终微调后复跑通过 `npx tsc --noEmit && npm run build`（`681ms`）、`npm run verify:smoke`（`smoke contract: OK`，`desktop frameMs=10.02ms`，`mobile-844x390 frameMs=8.66ms`）、`node harness/missile-portrait.mjs`（8/8 含 `queue-844x390`）、`npm run verify:portrait`（5/5 竖屏零回归）；
+  - 修改前全套同步跑通 `verify:portrait-overlays`、`portrait-controls.mjs`、`kickstart.mjs`、`verify:collision`；
+  - Windows Edge（Intel UHD 630 D3D11 WebGL2，`844×390`）实景抓图 8 场景（字幕/警告叠加/起飞提示/续航反馈/撞柱/导弹/新手引导/车队广播）全部通过几何与目视验收。
 
 ## 遗留风险与唯一后续
 - 浏览器自动化仍基于 WSL Chromium/SwiftShader 与 Windows Edge 桌面硬件 GPU，**实体手机（OnePlus 15 Chrome / iOS Safari）实机帧率、安全区与长时发热**待实机线上回归确认。

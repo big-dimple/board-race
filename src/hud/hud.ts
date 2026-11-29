@@ -1892,15 +1892,36 @@ export class HUD {
     this.coachSpotlight.style.width = `${Math.max(24, width)}px`;
     this.coachSpotlight.style.height = `${Math.max(24, height)}px`;
 
+    const landscapeMobile = this.controlDevice === 'mobile' && bounds.width > bounds.height;
     const compact = innerWidth <= 900 || innerHeight <= 520;
     let cardWidth = compact ? Math.min(320, Math.max(236, bounds.width - 172)) : Math.min(390, bounds.width - 32);
-    const cardHeight = compact ? 124 : 142;
-    const safe = compact ? 12 : 20;
+    const cardHeight = landscapeMobile ? 52 : compact ? 124 : 142;
+    const safe = landscapeMobile ? 6 : compact ? 12 : 20;
     const targetCx = left + width * 0.5;
     const targetCy = top + height * 0.5;
     let cardLeft = compact ? safe : bounds.width - cardWidth - safe;
     let cardTop = compact ? safe : targetCy - cardHeight * 0.5;
-    if (compact) {
+    if (landscapeMobile) {
+      const leftEdge = [
+        this.root.querySelector('.hud-topleft'),
+      ].reduce((right, element) => {
+        if (!element) return right;
+        const occupied = element.getBoundingClientRect();
+        return Math.max(right, occupied.right - bounds.left);
+      }, Math.min(166, bounds.width * 0.22)) + 8;
+      const rightEdge = [
+        document.querySelector('.mobile-mode'),
+        document.querySelector('.audio-mixer.visible'),
+      ].reduce((leftEdgeBound, element) => {
+        if (!element) return leftEdgeBound;
+        const occupied = element.getBoundingClientRect();
+        return occupied.width > 0 ? Math.min(leftEdgeBound, occupied.left - bounds.left) : leftEdgeBound;
+      }, bounds.width - 186) - 8;
+      const available = rightEdge - leftEdge;
+      cardWidth = Math.min(316, Math.max(210, available));
+      cardLeft = leftEdge + Math.max(0, (available - cardWidth) * 0.5);
+      cardTop = 4;
+    } else if (compact) {
       const occupiedLeft = [
         this.root.querySelector('.hud-topleft'),
         document.querySelector('.race-tower.on'),
@@ -1926,7 +1947,7 @@ export class HUD {
       cardTop = safe;
     }
     cardLeft = Math.max(safe, Math.min(cardLeft, bounds.width - cardWidth - safe));
-    cardTop = Math.max(safe, Math.min(cardTop, bounds.height - cardHeight - safe));
+    cardTop = Math.max(landscapeMobile ? 4 : safe, Math.min(cardTop, bounds.height - cardHeight - safe));
     this.coachEl.style.left = `${cardLeft}px`;
     this.coachEl.style.top = `${cardTop}px`;
     this.coachEl.style.width = `${cardWidth}px`;

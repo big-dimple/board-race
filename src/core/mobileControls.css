@@ -591,3 +591,21 @@
 @media (prefers-reduced-motion: reduce) {
   .mobile-controls[data-handhold] [data-mobile-action] span { animation: none; }
 }
+
+/* Phase 9: Tight mobile-landscape handhold badges */
+@media (pointer: coarse) and (orientation: landscape) {
+  .mobile-controls[data-handhold='drift'] [data-mobile-action='drift']::after,
+  .mobile-controls[data-handhold='release'] [data-mobile-action='drift']::after,
+  .mobile-controls[data-handhold='flight'] [data-mobile-action='flight']::after {
+    top: calc(var(--control-face-y) - 54px);
+    padding: 3px 8px;
+    font-size: 10px;
+    background: rgba(6, 12, 30, .84);
+  }
+  .mobile-controls[data-handhold='drift'] [data-mobile-action='drift']::after,
+  .mobile-controls[data-handhold='release'] [data-mobile-action='drift']::after {
+    left: auto;
+    right: 6px;
+    transform: none;
+  }
+}
