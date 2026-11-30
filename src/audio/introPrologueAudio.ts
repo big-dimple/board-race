@@ -1,6 +1,6 @@
 /**
  * introPrologueAudio.ts — Zero-asset 48 kHz procedural WebAudio DSP soundstage
- * for the 26-second 6-Act Intro Prologue.
+ * for the 30-second 6-Act Intro Prologue.
  *
  * Strictly gesture-safe: NEVER creates its own AudioContext via timer; attaches
  * directly to GameAudio's AudioContext + master GainNode once unlocked.
@@ -199,7 +199,7 @@ export class IntroPrologueAudio {
   private flapLog: BeatEntry[] = [];
   private dropLog: BeatEntry[] = [];
 
-  start(ctx: AudioContext | null, dest: AudioNode | null, duration = 26.0): boolean {
+  start(ctx: AudioContext | null, dest: AudioNode | null, duration = 30.0): boolean {
     this.clearCleanupTimer();
     this.duration = Math.max(4, duration);
     this.resetTimeline();
@@ -243,7 +243,7 @@ export class IntroPrologueAudio {
     const lStr = this.loops.stringsWarm;
     const lGls = this.loops.glassHigh;
 
-    // 1. Sacred Hush (Act 5 silent slit 22.4s .. 23.4s)
+    // 1. Sacred Hush (Act 5 silent slit 25.60s .. 26.62s)
     if (payload.silentSlit) {
       if (!this.firedHush) {
         this.firedHush = true;
@@ -262,7 +262,7 @@ export class IntroPrologueAudio {
     const act = payload.actIndex;
 
     if (act === 1) {
-      const lu = clamp01(t / 5.4);
+      const lu = clamp01(t / 6.4);
       lLow?.set(0.075 * smoothAtk(lu), 0.7, 240);
       lOrg?.set(0, 0.5, 220);
       lStr?.set(0.048 * smoothAtk(lu), 0.9, 540 + 280 * lu + holdWarm);
@@ -290,7 +290,7 @@ export class IntroPrologueAudio {
     }
 
     if (act === 2) {
-      const lu = clamp01((t - 5.4) / 6.0);
+      const lu = clamp01((t - 6.4) / 7.4);
       if (!this.firedFlaps) {
         this.firedFlaps = true;
         this.playOneShot('hit.flap', now + 0.02, 0.58, 0.96, -0.25, true);
@@ -314,7 +314,7 @@ export class IntroPrologueAudio {
     }
 
     if (act === 3) {
-      const lu = clamp01((t - 11.4) / 5.8);
+      const lu = clamp01((t - 13.8) / 6.8);
       if (!this.firedVortex) {
         this.firedVortex = true;
         this.playOneShot('hit.thud', now + 0.03, 0.54, 0.72, 0, true);
@@ -336,7 +336,7 @@ export class IntroPrologueAudio {
     }
 
     if (act === 4) {
-      const lu = clamp01((t - 17.2) / 4.6);
+      const lu = clamp01((t - 20.6) / 4.4);
       lLow?.set(0.16 * (1 - 0.3 * lu), 0.7, 260);
       lOrg?.set(0.10, 0.7, 740 + 220 * lu);
       lStr?.set(0.125 * holdBoost, 0.7, 1320 + holdWarm);
@@ -354,25 +354,25 @@ export class IntroPrologueAudio {
     }
 
     if (act === 5) {
-      // Collapse sweep right before silent slit (21.8 .. 22.4) or ignition bead (23.4 .. 23.6)
+      // Collapse sweep right before silent slit (25.0 .. 25.6) or ignition bead (26.6 .. 26.8)
       lLow?.set(0.05, 0.25, 180);
       lOrg?.set(0.03, 0.25, 320);
       lStr?.set(0.04, 0.25, 620);
       lGls?.set(0.03, 0.25, 2400);
-      if (t >= 23.38 && !this.firedBreach) {
+      if (t >= 26.58 && !this.firedBreach) {
         this.playOneShot('drop.crystal', now + 0.01, 0.38, 1.45, 0, true);
       }
       return;
     }
 
-    // Act 6: Radiant Daybreak Resolution (23.6 .. 26.0)
-    const lu = clamp01((t - 23.6) / 2.4);
+    // Act 6: Radiant Daybreak Resolution (26.8 .. 30.0)
+    const lu = clamp01((t - 26.8) / 3.2);
     if (!this.firedBreach) {
       this.firedBreach = true;
       this.playOneShot('hit.thud', now + 0.01, 0.42, 1.05, 0, true);
       this.playOneShot('drop.crystal', now + 0.03, 0.46, 1.25, 0, true);
     }
-    const fadeOut = 1 - Math.max(0, (lu - 0.72) / 0.28);
+    const fadeOut = 1 - Math.max(0, (lu - 0.62) / 0.38);
     lLow?.set(0.11 * fadeOut, 0.45, 320);
     lOrg?.set(0.08 * fadeOut, 0.45, 1100);
     lStr?.set(0.14 * fadeOut, 0.45, 2400);
@@ -407,15 +407,15 @@ export class IntroPrologueAudio {
     }
 
     // Deterministic silent/unlocked math pulse so shader visuals still groove accurately
-    const beatPeriod = canonicalT < 5.4 ? 0.30 : canonicalT < 11.4 ? 0.24 : 0.90;
+    const beatPeriod = canonicalT < 6.4 ? 0.30 : canonicalT < 13.8 ? 0.24 : 0.90;
     const step = Math.floor(canonicalT / beatPeriod) + 1;
     const phase = (canonicalT % beatPeriod) / beatPeriod;
     const decay = Math.exp(-phase * 5.2);
-    const inAct2 = canonicalT >= 5.4 && canonicalT < 11.4;
-    const inAct34 = canonicalT >= 11.4 && canonicalT < 21.8;
+    const inAct2 = canonicalT >= 6.4 && canonicalT < 13.8;
+    const inAct34 = canonicalT >= 13.8 && canonicalT < 25.0;
     const pan = Math.sin(step * 1.7) * 0.55;
     return {
-      tickPulse: canonicalT < 5.4 ? decay : decay * 0.35,
+      tickPulse: canonicalT < 6.4 ? decay : decay * 0.35,
       tickStep: step,
       flapPulse: inAct2 ? Math.exp(-((canonicalT % 0.19) / 0.19) * 4.5) : 0,
       dropPulse: inAct34 ? decay : 0,

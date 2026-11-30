@@ -14,7 +14,8 @@
   pointer-events: none;
 }
 
-.team-experience.on { display: block; }
+@keyframes introTeamReveal { from { opacity: 0.02; } to { opacity: 1; } }
+.team-experience.on { display: block; animation: introTeamReveal 0.42s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .team-front { display: none; pointer-events: auto; }
 .team-front.on { display: flex; }
 .team-kicker { color: var(--team-cyan); font: 800 11px/1.2 Arial, sans-serif; letter-spacing: 0; }

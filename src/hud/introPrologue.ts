@@ -1,23 +1,41 @@
 /**
- * introPrologue.ts — 26.0s 6-Act Cinematic Meme Opening Prologue Director.
+ * introPrologue.ts — 30.0s 6-Act Cinematic Meme Opening Prologue Director.
  *
  * Bridges the GLSL3 shader pass (`IntroProloguePass`), procedural 48 kHz DSP
  * audio (`IntroPrologueAudio`), live 3D ocean scene preview (Acts 4-6), and
- * Co-Breathing interactive DOM overlay.
+ * Co-Breathing interactive DOM overlay with per-act kinetic typography and
+ * an Act 2 rolling horizontal 6-driver neon marquee.
  */
 import type * as THREE from 'three';
 import type { IntroProloguePass } from '../cel/introProloguePass';
 import type { IntroPrologueAudio } from '../audio/introPrologueAudio';
 import './introPrologue.css';
 
-export const INTRO_CANONICAL_DUR = 26.0;
-const INTRO_REDUCED_DUR = 7.5;
+export const INTRO_CANONICAL_DUR = 30.0;
+const INTRO_REDUCED_DUR = 8.5;
+
+type SlotFx =
+  | 'terminal-wipe'
+  | 'glitch-pop'
+  | 'flap-drop'
+  | 'scroll-drift'
+  | 'grit-slam'
+  | 'portal-zoom'
+  | 'slit-squeeze'
+  | 'dawn-bloom';
+
+interface HighlightRule {
+  readonly match: string;
+  readonly tone: 'cyan' | 'warn' | 'gold';
+}
 
 interface SlotScript {
   readonly enter: number;
   readonly leave: number;
+  readonly fx: SlotFx;
   readonly zh: string;
   readonly en: string;
+  readonly highlights?: ReadonlyArray<HighlightRule>;
   readonly kind?: 'question' | 'dawn';
 }
 
@@ -29,12 +47,29 @@ interface ActScript {
   readonly end: number;
   readonly holdStart: number;
   readonly layout: 'center' | 'lower' | 'silent' | 'dawn';
-  readonly mode?: 'pair' | 'swap';
+  readonly mode?: 'pair' | 'swap' | 'roster';
   readonly eyebrow: string;
   readonly whisper?: string;
   readonly slotA: SlotScript | null;
   readonly slotB: SlotScript | null;
 }
+
+interface MarqueeDriver {
+  readonly no: string;
+  readonly model: string;
+  readonly nick: string;
+  readonly tag: string;
+  readonly color: string;
+}
+
+const MARQUEE_DRIVERS: readonly MarqueeDriver[] = [
+  { no: '01', model: 'GLM', nick: '盛唐俊杰', tag: '平衡型 · 线路稳', color: '#ff3d7f' },
+  { no: '02', model: 'ChatGPT', nick: '山姆傲慢', tag: '飞行专家 · 空刹准', color: '#2dc7ff' },
+  { no: '03', model: 'Gemini', nick: '美国豆包', tag: '起步猎手 · 爆发猛', color: '#ffd23f' },
+  { no: '04', model: 'Kimi', nick: 'KK', tag: '贴身强攻 · 晚刹狠', color: '#ff7847' },
+  { no: '05', model: 'Claude', nick: '打你嗷', tag: '基准冠军 · 零误差', color: '#2ee66b' },
+  { no: '06', model: 'DeepSeek', nick: '梁圣梁子', tag: '漂移赌徒 · 神级线', color: '#8a5cff' },
+] as const;
 
 const INTRO_ACTS: readonly ActScript[] = [
   {
@@ -42,22 +77,29 @@ const INTRO_ACTS: readonly ActScript[] = [
     id: 'act1_benchmark',
     shaderAct: 0,
     start: 0.0,
-    end: 5.4,
-    holdStart: 4.3,
+    end: 6.4,
+    holdStart: 5.2,
     layout: 'center',
     mode: 'pair',
     eyebrow: '2026 // SOTA BENCHMARK PRESS CONFERENCE',
     whisper: '轻移引导光场 · 轻点激起冲击波 · 长按进入子弹时间',
     slotA: {
       enter: 0.35,
-      leave: 4.95,
+      leave: 5.95,
+      fx: 'terminal-wipe',
       zh: '2026 年，每个大模型都宣称自己是「地表最强」。',
+      highlights: [{ match: '「地表最强」', tone: 'cyan' }],
       en: 'In 2026, every model claims to be #1 on Earth.',
     },
     slotB: {
-      enter: 2.35,
-      leave: 5.05,
+      enter: 2.05,
+      leave: 6.05,
+      fx: 'glitch-pop',
       zh: 'PPT 跑分个个 99.9%，一问真本事——全在「服务器繁忙」。',
+      highlights: [
+        { match: '99.9%', tone: 'gold' },
+        { match: '「服务器繁忙」', tone: 'warn' },
+      ],
       en: '99.9% on slides. "Server busy" when it counts.',
     },
   },
@@ -65,47 +107,57 @@ const INTRO_ACTS: readonly ActScript[] = [
     index: 2,
     id: 'act2_flaps',
     shaderAct: 1,
-    start: 5.4,
-    end: 11.4,
-    holdStart: 10.2,
+    start: 6.4,
+    end: 13.8,
+    holdStart: 12.6,
     layout: 'center',
-    mode: 'swap',
+    mode: 'roster',
     eyebrow: 'DECLASSIFIED // STOP WRITING ESSAYS, HIT THE WATER',
-    whisper: '轻点激起水纹 · 按住可放缓时间细看',
+    whisper: '六大顶流实时巡游 · 轻点激起水纹 · 按住可放慢时间细看',
     slotA: {
-      enter: 5.85,
-      leave: 8.45,
-      zh: '别在榜单里写小作文了——',
-      en: 'Stop arguing in leaderboards—',
+      enter: 6.75,
+      leave: 13.35,
+      fx: 'flap-drop',
+      zh: '别在榜单里写小作文了——六大顶流断网下海！',
+      highlights: [
+        { match: '六大顶流', tone: 'gold' },
+        { match: '断网下海', tone: 'cyan' },
+      ],
+      en: 'Stop writing leaderboard essays — six flagship AIs hit the waves!',
     },
-    slotB: {
-      enter: 8.75,
-      leave: 11.1,
-      zh: '六大顶流断网下海：盛唐俊杰、山姆傲慢、美国豆包、KK、打你嗷、梁圣梁子。',
-      en: 'Six flagship AIs go offline and hit the waves.',
-    },
+    slotB: null,
   },
   {
     index: 3,
     id: 'act3_vortex',
     shaderAct: 2,
-    start: 11.4,
-    end: 17.2,
-    holdStart: 15.9,
+    start: 13.8,
+    end: 20.6,
+    holdStart: 19.3,
     layout: 'lower',
     mode: 'swap',
     eyebrow: 'RULEBOOK // NO ALIGNMENT TAX, ONLY FULL THROTTLE',
     whisper: '按住可放慢时间 · 右上角或双按 Esc 可跳过',
     slotA: {
-      enter: 11.8,
-      leave: 14.3,
-      zh: '这里没有对齐税，没有降智，只有满油漂移和迎面飞来的导弹。',
+      enter: 14.1,
+      leave: 17.3,
+      fx: 'scroll-drift',
+      zh: '这里没有对齐税，没有降智——只有「满油漂移」和迎面飞来的「导弹」。',
+      highlights: [
+        { match: '「满油漂移」', tone: 'cyan' },
+        { match: '「导弹」', tone: 'warn' },
+      ],
       en: 'No alignment tax. No nerfs. Just full throttle and incoming missiles.',
     },
     slotB: {
-      enter: 14.6,
-      leave: 16.9,
+      enter: 17.5,
+      leave: 20.35,
+      fx: 'grit-slam',
       zh: '擦柱不死叫「身残志坚」，三飞封神才配叫「猛男」。',
+      highlights: [
+        { match: '「身残志坚」', tone: 'warn' },
+        { match: '「猛男」', tone: 'gold' },
+      ],
       en: 'Survive a clip to earn Grit. Three flights earn the Macho Medal.',
     },
   },
@@ -113,23 +165,27 @@ const INTRO_ACTS: readonly ActScript[] = [
     index: 4,
     id: 'act4_corridor',
     shaderAct: 3,
-    start: 17.2,
-    end: 21.8,
-    holdStart: 20.6,
+    start: 20.6,
+    end: 25.0,
+    holdStart: 23.8,
     layout: 'lower',
     mode: 'pair',
     eyebrow: 'LIVE ARENA // 7 GATES · FINAL STATION ARMED',
     slotA: {
-      enter: 17.6,
-      leave: 21.45,
+      enter: 20.9,
+      leave: 24.45,
+      fx: 'portal-zoom',
       zh: '七道海上天门已经就位——',
+      highlights: [{ match: '七道海上天门', tone: 'cyan' }],
       en: 'Seven oceanic sky-gates await—',
     },
     slotB: {
-      enter: 19.4,
-      leave: 21.55,
+      enter: 22.05,
+      leave: 24.55,
       kind: 'question',
+      fx: 'slit-squeeze',
       zh: '别懵逼，你敢选谁代表人类出战？',
+      highlights: [{ match: '代表人类出战', tone: 'gold' }],
       en: 'Who will you draft to race the storm?',
     },
   },
@@ -137,9 +193,9 @@ const INTRO_ACTS: readonly ActScript[] = [
     index: 5,
     id: 'act5_silence',
     shaderAct: 4,
-    start: 21.8,
-    end: 23.6,
-    holdStart: 22.4,
+    start: 25.0,
+    end: 26.8,
+    holdStart: 25.6,
     layout: 'silent',
     eyebrow: '',
     slotA: null,
@@ -149,15 +205,16 @@ const INTRO_ACTS: readonly ActScript[] = [
     index: 6,
     id: 'act6_daybreak',
     shaderAct: 5,
-    start: 23.6,
-    end: 26.0,
-    holdStart: 25.4,
+    start: 26.8,
+    end: 30.0,
+    holdStart: 29.2,
     layout: 'dawn',
     eyebrow: 'WORLD HYDRO LEAGUE // READY ON GRID',
     slotA: {
-      enter: 23.95,
-      leave: 25.8,
+      enter: 27.05,
+      leave: 29.25,
       kind: 'dawn',
+      fx: 'dawn-bloom',
       zh: '是男人，就飞三次。',
       en: 'THREE FLIGHTS FOR HONOR · SEVEN FOR LEGEND',
     },
@@ -203,6 +260,8 @@ export interface IntroPrologueSnapshot {
   eyebrow: string;
   slotAZh: string;
   slotBZh: string;
+  slotAFx: string;
+  marqueeVisible: boolean;
   counter: string;
   skipVisible: boolean;
   soundPillVisible: boolean;
@@ -216,6 +275,9 @@ export class IntroPrologue {
   private readonly stageEl: HTMLDivElement;
   private readonly slotAEl: HTMLDivElement;
   private readonly slotBEl: HTMLDivElement;
+  private readonly marqueeEl: HTMLDivElement;
+  private readonly marqueeTrackEl: HTMLDivElement;
+  private readonly marqueeChips: HTMLDivElement[] = [];
   private readonly whisperEl: HTMLDivElement;
   private readonly counterEl: HTMLDivElement;
   private readonly progressFill: HTMLDivElement;
@@ -250,6 +312,7 @@ export class IntroPrologue {
   private whisperDismissed = false;
   private lastEscAt = 0;
   private idleTimer = 0;
+  private exitTimer = 0;
   private domKeyA = '';
   private domKeyB = '';
   private audioAttached = false;
@@ -304,7 +367,42 @@ export class IntroPrologue {
 
     this.slotAEl = this.createSlot();
     this.slotBEl = this.createSlot();
-    this.stageEl.append(this.slotAEl, this.slotBEl);
+
+    this.marqueeEl = document.createElement('div');
+    this.marqueeEl.className = 'intro-marquee is-empty';
+    this.marqueeEl.setAttribute('aria-hidden', 'true');
+    this.marqueeTrackEl = document.createElement('div');
+    this.marqueeTrackEl.className = 'intro-marquee-track';
+    for (const driver of MARQUEE_DRIVERS) {
+      const chip = document.createElement('div');
+      chip.className = 'intro-marquee-chip';
+      chip.style.setProperty('--chip-accent', driver.color);
+
+      const top = document.createElement('div');
+      top.className = 'intro-marquee-head';
+      const no = document.createElement('span');
+      no.className = 'intro-marquee-no';
+      no.textContent = driver.no;
+      const model = document.createElement('span');
+      model.className = 'intro-marquee-model';
+      model.textContent = driver.model;
+      top.append(no, model);
+
+      const nick = document.createElement('div');
+      nick.className = 'intro-marquee-nick';
+      nick.textContent = driver.nick;
+
+      const tag = document.createElement('div');
+      tag.className = 'intro-marquee-tag';
+      tag.textContent = driver.tag;
+
+      chip.append(top, nick, tag);
+      this.marqueeTrackEl.appendChild(chip);
+      this.marqueeChips.push(chip);
+    }
+    this.marqueeEl.appendChild(this.marqueeTrackEl);
+
+    this.stageEl.append(this.slotAEl, this.slotBEl, this.marqueeEl);
 
     const bottombar = document.createElement('div');
     bottombar.className = 'intro-bottombar';
@@ -340,6 +438,7 @@ export class IntroPrologue {
     audioDest?: AudioNode | null,
     renderer?: THREE.WebGLRenderer,
   ): void {
+    this.clearExitState();
     this.duration = Math.max(
       1.2,
       durationOverride ?? (this.reducedMotionMedia.matches ? INTRO_REDUCED_DUR : INTRO_CANONICAL_DUR),
@@ -370,7 +469,7 @@ export class IntroPrologue {
 
     this.root.setAttribute('aria-hidden', 'false');
     this.root.classList.add('is-visible');
-    this.root.classList.remove('is-holding');
+    this.root.classList.remove('is-holding', 'is-finishing');
     this.resetIdleCursor();
 
     if (renderer) {
@@ -471,10 +570,11 @@ export class IntroPrologue {
   }
 
   stopSilent(): void {
-    if (!this.activeValue) return;
+    if (!this.activeValue && !this.root.classList.contains('is-exiting')) return;
     this.activeValue = false;
     this.clearIdleCursor();
-    this.root.classList.remove('is-visible', 'is-holding');
+    this.clearExitState();
+    this.root.classList.remove('is-visible', 'is-holding', 'is-finishing');
     this.root.setAttribute('aria-hidden', 'true');
     this.audio.stop(0.15);
     this.pass.setState({
@@ -482,6 +582,7 @@ export class IntroPrologue {
       act: 0,
       actP: 0,
       nextBlend: 0,
+      enterBlend: 0,
       time: 0,
       canonicalT: 0,
       hold: 0,
@@ -510,6 +611,8 @@ export class IntroPrologue {
     const slotBZh = this.slotBEl.classList.contains('is-shown')
       ? (this.slotBEl.querySelector('.intro-zh')?.textContent ?? '')
       : '';
+    const marqueeVisible =
+      this.marqueeEl.classList.contains('is-shown') && !this.marqueeEl.classList.contains('is-empty');
     return {
       active: this.activeValue,
       visible: this.root.classList.contains('is-visible'),
@@ -525,6 +628,8 @@ export class IntroPrologue {
       eyebrow: this.eyebrowEl.classList.contains('is-on') ? (this.eyebrowEl.textContent ?? '') : '',
       slotAZh,
       slotBZh,
+      slotAFx: this.slotAEl.dataset.fx ?? '',
+      marqueeVisible,
       counter: this.counterEl.classList.contains('is-on') ? (this.counterEl.textContent ?? '') : '',
       skipVisible: this.skipButton.classList.contains('is-on'),
       soundPillVisible: this.soundPill.classList.contains('is-on'),
@@ -537,8 +642,15 @@ export class IntroPrologue {
     this.pointerDown = false;
     this.holding = false;
     this.clearIdleCursor();
+    this.clearExitState();
     this.root.classList.remove('is-visible', 'is-holding');
+    this.root.classList.add('is-exiting');
     this.root.setAttribute('aria-hidden', 'true');
+    this.exitTimer = window.setTimeout(() => {
+      this.root.classList.remove('is-exiting', 'is-finishing');
+      this.exitTimer = 0;
+    }, 460);
+
     if (skipped) this.audio.stop(0.22);
     else this.audio.handoff(1.35);
 
@@ -547,6 +659,7 @@ export class IntroPrologue {
       act: 0,
       actP: 0,
       nextBlend: 0,
+      enterBlend: 0,
       time: this.wallTime,
       canonicalT: this.canonicalT,
       hold: 0,
@@ -580,6 +693,7 @@ export class IntroPrologue {
 
     let actP = 0;
     let nextBlend = 0;
+    let enterBlend = 0;
     let baseHold = 0;
     let slitHold = 0;
     let liveAlpha = 0;
@@ -589,64 +703,70 @@ export class IntroPrologue {
     let ca = 0.002;
     let grain = 0.014;
 
-    if (t < 5.4) {
-      actP = t / 5.4;
-      nextBlend = smooth01(4.7, 5.4, t);
-      baseHold = smooth01(4.3, 4.8, t) * (1 - smooth01(5.1, 5.4, t));
+    if (t < 6.4) {
+      actP = t / 6.4;
+      enterBlend = 1 - smooth01(0.0, 0.48, t);
+      nextBlend = smooth01(5.8, 6.4, t);
+      baseHold = smooth01(5.2, 5.75, t) * (1 - smooth01(6.05, 6.4, t));
       liveAlpha = 0;
       toneMix = 0;
       exposure = 1.04;
       halation = 0.14;
       ca = 0.002;
       grain = 0.014;
-    } else if (t < 11.4) {
-      actP = (t - 5.4) / 6.0;
-      nextBlend = smooth01(10.6, 11.4, t);
-      baseHold = smooth01(10.2, 10.7, t) * (1 - smooth01(11.1, 11.4, t));
+    } else if (t < 13.8) {
+      actP = (t - 6.4) / 7.4;
+      enterBlend = 1 - smooth01(6.4, 7.0, t);
+      nextBlend = smooth01(13.15, 13.8, t);
+      baseHold = smooth01(12.6, 13.15, t) * (1 - smooth01(13.45, 13.8, t));
       liveAlpha = 0;
       toneMix = 0;
       exposure = 1.02;
       halation = 0.24;
       ca = 0.003;
       grain = 0.018;
-    } else if (t < 17.2) {
-      actP = (t - 11.4) / 5.8;
-      nextBlend = smooth01(16.4, 17.2, t);
-      baseHold = smooth01(15.9, 16.4, t) * (1 - smooth01(16.9, 17.2, t));
+    } else if (t < 20.6) {
+      actP = (t - 13.8) / 6.8;
+      enterBlend = 1 - smooth01(13.8, 14.4, t);
+      nextBlend = smooth01(19.95, 20.6, t);
+      baseHold = smooth01(19.3, 19.85, t) * (1 - smooth01(20.25, 20.6, t));
       liveAlpha = 0;
       toneMix = 0;
       exposure = 1.06;
       halation = 0.48;
       ca = 0.004;
       grain = 0.022;
-    } else if (t < 21.8) {
-      actP = (t - 17.2) / 4.6;
-      nextBlend = smooth01(21.1, 21.8, t);
-      baseHold = smooth01(20.6, 21.0, t) * (1 - smooth01(21.5, 21.8, t));
-      liveAlpha = 0.18 + 0.82 * smooth01(17.2, 21.0, t);
-      toneMix = 0.55 * smooth01(17.4, 21.6, t);
+    } else if (t < 25.0) {
+      actP = (t - 20.6) / 4.4;
+      enterBlend = 1 - smooth01(20.6, 21.25, t);
+      nextBlend = smooth01(24.35, 25.0, t);
+      baseHold = smooth01(23.8, 24.25, t) * (1 - smooth01(24.65, 25.0, t));
+      liveAlpha = 0.18 + 0.82 * smooth01(20.6, 24.2, t);
+      toneMix = 0.55 * smooth01(20.8, 24.8, t);
       exposure = 1.04;
       halation = 0.36;
       ca = 0.002;
       grain = 0.016;
-    } else if (t < 23.6) {
-      actP = (t - 21.8) / 1.8;
-      nextBlend = smooth01(23.4, 23.6, t);
-      slitHold = smooth01(22.32, 22.45, t) * (1 - smooth01(23.38, 23.58, t));
+    } else if (t < 26.8) {
+      actP = (t - 25.0) / 1.8;
+      enterBlend = 0;
+      nextBlend = 0;
+      slitHold = smooth01(25.52, 25.65, t) * (1 - smooth01(26.58, 26.78, t));
       baseHold = slitHold;
       liveAlpha = 1.0;
-      toneMix = 0.55 + 0.25 * smooth01(21.8, 23.6, t);
+      toneMix = 0.55 + 0.25 * smooth01(25.0, 26.8, t);
       exposure = 1.02;
       halation = 0.44;
       ca = 0.001;
       grain = 0.012;
     } else {
-      actP = (t - 23.6) / 2.4;
+      actP = (t - 26.8) / 3.2;
+      enterBlend = 0;
       nextBlend = 0;
       slitHold = 0;
       baseHold = 0;
       liveAlpha = 1.0;
-      toneMix = 0.8 + 0.2 * smooth01(23.6, 25.4, t);
+      toneMix = 0.8 + 0.2 * smooth01(26.8, 29.05, t);
       exposure = 1.04 + 0.06 * Math.sin(actP * Math.PI);
       halation = 0.36 * (1 - actP);
       ca = 0.003 * (1 - actP);
@@ -654,7 +774,7 @@ export class IntroPrologue {
     }
 
     this.liveAlphaValue = liveAlpha;
-    this.slitHoldValue = act.index === 5 && t >= 22.4 && t < 23.42;
+    this.slitHoldValue = act.index === 5 && t >= 25.6 && t < 26.62;
 
     if (renderer && act.shaderAct !== this.lastWarmedAct) {
       this.lastWarmedAct = act.shaderAct;
@@ -669,6 +789,7 @@ export class IntroPrologue {
       act: act.shaderAct,
       actP: clamp01(actP),
       nextBlend,
+      enterBlend,
       time: this.wallTime,
       canonicalT: t,
       hold: Math.min(1, Math.max(baseHold, this.holdWeight * 0.72)),
@@ -693,11 +814,12 @@ export class IntroPrologue {
     this.stageEl.dataset.layout = act.layout;
     this.stageEl.dataset.mode = act.mode ?? 'pair';
     this.stageEl.classList.toggle('is-silent', isSilent);
+    this.root.classList.toggle('is-finishing', t >= 29.22);
 
     const showEye =
       !isSilent &&
       Boolean(act.eyebrow) &&
-      (act.index === 6 ? t >= 23.85 && t < 25.8 : t >= act.start + 0.2 && t < act.end - 0.3);
+      (act.index === 6 ? t >= 27.0 && t < 29.2 : t >= act.start + 0.2 && t < act.end - 0.35);
     if (act.eyebrow && this.eyebrowEl.textContent !== act.eyebrow) {
       this.eyebrowEl.textContent = act.eyebrow;
     }
@@ -706,25 +828,44 @@ export class IntroPrologue {
     this.renderSlot(this.slotAEl, act.slotA, t, 'a');
     this.renderSlot(this.slotBEl, act.slotB, t, 'b');
 
+    let focusedDriverIdx = 0;
+    if (act.index === 2) {
+      const rawU = clamp01((t - 7.35) / 5.9);
+      const shapedU = 0.88 * rawU + 0.12 * smooth01(0, 1, rawU);
+      const floatIdx = shapedU * (MARQUEE_DRIVERS.length - 1);
+      focusedDriverIdx = Math.min(ROLLCALL_LABELS.length - 1, Math.max(0, Math.round(floatIdx)));
+
+      this.marqueeEl.classList.remove('is-empty');
+      const showMarquee = t >= 7.25 && t < 13.45;
+      this.marqueeEl.classList.toggle('is-shown', showMarquee);
+      this.marqueeEl.classList.toggle('is-leaving', t >= 13.45);
+      this.marqueeTrackEl.style.setProperty('--marquee-idx', floatIdx.toFixed(4));
+      for (let i = 0; i < this.marqueeChips.length; i++) {
+        this.marqueeChips[i].classList.toggle('is-focus', Math.abs(i - floatIdx) < 0.62);
+      }
+    } else {
+      this.marqueeEl.classList.add('is-empty');
+      this.marqueeEl.classList.remove('is-shown', 'is-leaving');
+    }
+
     let counterTxt = '';
     let counterOn = !isSilent;
     if (act.index === 1) {
       const frames = Math.max(1, beat.tickStep || Math.floor(t / 0.3) + 1);
       counterTxt = `SOTA · 99.9% · 第 ${frames} 场`;
-      counterOn = t >= 0.35 && t < 5.15;
+      counterOn = t >= 0.35 && t < 6.1;
     } else if (act.index === 2) {
-      const idx = Math.min(ROLLCALL_LABELS.length - 1, Math.floor(clamp01((t - 5.4) / 5.7) * ROLLCALL_LABELS.length));
-      counterTxt = ROLLCALL_LABELS[idx];
-      counterOn = t >= 5.7 && t < 11.15;
+      counterTxt = ROLLCALL_LABELS[focusedDriverIdx];
+      counterOn = t >= 6.7 && t < 13.5;
     } else if (act.index === 3) {
       counterTxt = '3 飞拿勋章 · 7 飞冲终点';
-      counterOn = t >= 11.65 && t < 16.95;
+      counterOn = t >= 14.0 && t < 20.35;
     } else if (act.index === 4) {
       counterTxt = 'GATE 01 → 07 · LIVE OCEAN';
-      counterOn = t >= 17.5 && t < 21.55;
+      counterOn = t >= 20.85 && t < 24.75;
     } else if (act.index === 6) {
       counterTxt = '6 BOATS ON GRID';
-      counterOn = t >= 23.9 && t < 25.85;
+      counterOn = t >= 27.05 && t < 29.2;
     }
     if (counterTxt && this.counterEl.textContent !== counterTxt) {
       this.counterEl.textContent = counterTxt;
@@ -739,13 +880,13 @@ export class IntroPrologue {
     const showWhisper =
       !isSilent &&
       Boolean(whisperTxt) &&
-      (escHint || (!this.whisperDismissed && act.index <= 3 && t >= act.start + 1.0 && t < act.end - 0.5));
+      (escHint || (!this.whisperDismissed && act.index <= 3 && t >= act.start + 0.9 && t < act.end - 0.55));
     if (whisperTxt && this.whisperEl.textContent !== whisperTxt) {
       this.whisperEl.textContent = whisperTxt;
     }
     this.whisperEl.classList.toggle('is-on', showWhisper);
 
-    this.skipButton.classList.toggle('is-on', t >= 0.55);
+    this.skipButton.classList.toggle('is-on', t >= 0.55 && t < 29.3);
     this.progressFill.style.width = `${(u * 100).toFixed(2)}%`;
     this.syncAudioPill();
   }
@@ -756,7 +897,7 @@ export class IntroPrologue {
       !this.callbacks.isAudioUnlocked() &&
       !this.callbacks.isAudioMuted() &&
       this.canonicalT >= 0.35 &&
-      this.canonicalT < 22.0;
+      this.canonicalT < 25.2;
     this.soundPill.classList.toggle('is-on', showPill);
   }
 
@@ -764,18 +905,20 @@ export class IntroPrologue {
     if (!cfg) {
       slotEl.classList.add('is-empty');
       slotEl.classList.remove('is-shown', 'is-leaving', 'is-question', 'is-dawn');
+      slotEl.removeAttribute('data-fx');
       if (which === 'a') this.domKeyA = '';
       else this.domKeyB = '';
       return;
     }
-    const key = `${cfg.zh}|${cfg.en}|${cfg.kind ?? ''}`;
+    const key = `${cfg.fx}|${cfg.zh}|${cfg.en}|${cfg.kind ?? ''}`;
     const prevKey = which === 'a' ? this.domKeyA : this.domKeyB;
     if (prevKey !== key) {
       if (which === 'a') this.domKeyA = key;
       else this.domKeyB = key;
+      slotEl.dataset.fx = cfg.fx;
       const zhEl = slotEl.querySelector('.intro-zh');
       const enEl = slotEl.querySelector('.intro-en');
-      if (zhEl) zhEl.textContent = cfg.zh;
+      if (zhEl) this.renderHighlightedZh(zhEl, cfg.zh, cfg.highlights);
       if (enEl) enEl.textContent = cfg.en;
     }
     slotEl.classList.remove('is-empty');
@@ -785,6 +928,43 @@ export class IntroPrologue {
     const leaving = t >= cfg.leave;
     slotEl.classList.toggle('is-shown', visible);
     slotEl.classList.toggle('is-leaving', leaving);
+  }
+
+  private renderHighlightedZh(
+    target: Element,
+    text: string,
+    highlights?: ReadonlyArray<HighlightRule>,
+  ): void {
+    target.textContent = '';
+    if (!highlights || highlights.length === 0) {
+      target.textContent = text;
+      return;
+    }
+    let cursor = 0;
+    while (cursor < text.length) {
+      let bestIdx = -1;
+      let bestRule: HighlightRule | null = null;
+      for (const rule of highlights) {
+        if (!rule.match) continue;
+        const idx = text.indexOf(rule.match, cursor);
+        if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
+          bestIdx = idx;
+          bestRule = rule;
+        }
+      }
+      if (bestIdx === -1 || !bestRule) {
+        target.appendChild(document.createTextNode(text.slice(cursor)));
+        break;
+      }
+      if (bestIdx > cursor) {
+        target.appendChild(document.createTextNode(text.slice(cursor, bestIdx)));
+      }
+      const span = document.createElement('span');
+      span.className = `intro-hl intro-hl-${bestRule.tone}`;
+      span.textContent = bestRule.match;
+      target.appendChild(span);
+      cursor = bestIdx + bestRule.match.length;
+    }
   }
 
   private findAct(t: number): ActScript {
@@ -874,6 +1054,14 @@ export class IntroPrologue {
         }
       }
     });
+  }
+
+  private clearExitState(): void {
+    if (this.exitTimer) {
+      clearTimeout(this.exitTimer);
+      this.exitTimer = 0;
+    }
+    this.root.classList.remove('is-exiting');
   }
 
   private resetIdleCursor(): void {

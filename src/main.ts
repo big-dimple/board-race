@@ -7841,7 +7841,7 @@ function runStallJournalCase(): Record<string, unknown> {
  * a full lifetime later the pool returns to zero active instances.
  */
 /**
- * Verify all 6 acts of the 26s meme opening prologue, shader-only Acts 1-3 vs
+ * Verify all 6 acts of the 30s meme opening prologue, shader-only Acts 1-3 vs
  * live-ocean Acts 4-6, sacred silence slit hold, clean natural completion,
  * and replay + skip handoff back to driver selection.
  */
@@ -7849,9 +7849,9 @@ function runIntroPrologueCase(): Record<string, unknown> {
   const prevAppMode = appMode;
   appMode = 'independent';
   resetRace();
-  startIntroPrologue('independent', 26.0);
+  startIntroPrologue('independent', 30.0);
   const snaps: Array<Record<string, unknown>> = [];
-  for (const t of [1.2, 7.2, 13.0, 19.6, 22.8, 24.4]) {
+  for (const t of [1.8, 9.8, 18.2, 22.8, 26.1, 28.0]) {
     introPrologue.seek(t, stage.quality.mode === 'performance');
     if (introPrologue.needsLiveScene) {
       cameraRig.update(1 / 60, boats[0], presentationTime);
@@ -7872,12 +7872,14 @@ function runIntroPrologueCase(): Record<string, unknown> {
       slitHold: s.slitHold,
       slotAZh: s.slotAZh,
       slotBZh: s.slotBZh,
+      slotAFx: s.slotAFx,
+      marqueeVisible: s.marqueeVisible,
       skipVisible: s.skipVisible,
       counter: s.counter,
     });
   }
   // Natural completion boundary
-  introPrologue.seek(25.95, false);
+  introPrologue.seek(29.95, false);
   for (let i = 0; i < 6; i++) step(1 / 60, worldTime, false);
   const afterComplete = {
     active: introPrologue.active,
@@ -7885,7 +7887,7 @@ function runIntroPrologueCase(): Record<string, unknown> {
     driverSelectVisible: driverSelect.root.classList.contains('on'),
   };
   // Replay & explicit skip
-  startIntroPrologue('independent', 26.0);
+  startIntroPrologue('independent', 30.0);
   introPrologue.seek(3.0, false);
   const activeMidReplay = introPrologue.active;
   introPrologue.skip();

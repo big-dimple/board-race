@@ -599,6 +599,8 @@ async function verifyMode(browser, mobile) {
     [false, false, false, true, true, true],
     `${label}: intro needsLiveScene schedule drifted`,
   );
+  assert.equal(introCase.snaps[0].marqueeVisible, false, `${label}: marquee leaked outside Act 2`);
+  assert.equal(introCase.snaps[1].marqueeVisible, true, `${label}: Act 2 rolling 6-driver marquee did not engage`);
   assert.equal(introCase.snaps[4].slitHold, true, `${label}: Act 5 silent slit hold did not engage`);
   assert.equal(introCase.snaps[4].slotAZh, '', `${label}: Act 5 silent slit must stay empty`);
   assert.equal(introCase.snaps[5].slotAZh, '是男人，就飞三次。', `${label}: Act 6 dawn catchphrase drifted`);

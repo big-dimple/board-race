@@ -16,6 +16,7 @@ export interface IntroShaderState {
   act: number;
   actP: number;
   nextBlend: number;
+  enterBlend: number;
   time: number;
   canonicalT: number;
   hold: number;
@@ -72,6 +73,7 @@ uniform float uTime;
 uniform float uCanonicalT;
 uniform float uActP;
 uniform float uNextBlend;
+uniform float uEnterBlend;
 uniform float uHold;
 uniform float uSlitHold;
 uniform float uLiveAlpha;
@@ -736,7 +738,7 @@ void main() {
     float g = (hash21(gl_FragCoord.xy + fract(uTime * 17.3) * 199.0) - 0.5) * grainAmt;
     srgb = clamp(srgb + g * (1.0 - smoothstep(0.75, 0.98, luma(srgb))), 0.0, 1.0);
   }
-  float finaleResolve = smoothstep(0.55, 0.96, actP) * smoothstep(0.82, 0.96, uToneMix);
+  float finaleResolve = smoothstep(0.42, 0.78, actP) * smoothstep(0.82, 0.95, uToneMix);
   srgb = mix(srgb, baseSrgb, finaleResolve);
 `
       : /* glsl */ `
@@ -759,9 +761,13 @@ void main() {
 `
   }
 
-  // Smooth cross-act breath dip at boundary (uNextBlend)
-  float edgeFade = uNextBlend * 0.22;
-  srgb *= (1.0 - edgeFade);
+  // Bidirectional cinema cross-dip + subtle horizontal optical seam gleam (uNextBlend / uEnterBlend)
+  float seamAmt = clamp(max(uNextBlend, uEnterBlend), 0.0, 1.0);
+  float seamCurve = seamAmt * seamAmt * (3.0 - 2.0 * seamAmt);
+  vec3 abyssDip = vec3(0.012, 0.022, 0.044);
+  srgb = mix(srgb, abyssDip, seamCurve * 0.80);
+  float seamBand = exp(-abs(vUv.y - 0.5) * 14.0) * sin(seamCurve * PI);
+  srgb = clamp(srgb + vec3(0.16, 0.78, 0.86) * seamBand * 0.16, 0.0, 1.0);
 
   // Triangular temporal dithering with pure-white preservation
   float n1 = ign(gl_FragCoord.xy);
@@ -799,6 +805,7 @@ export function createIntroProloguePass(): IntroProloguePass {
     act: 0,
     actP: 0,
     nextBlend: 0,
+    enterBlend: 0,
     time: 0,
     canonicalT: 0,
     hold: 0,
@@ -840,6 +847,7 @@ export function createIntroProloguePass(): IntroProloguePass {
       uCanonicalT: { value: 0 },
       uActP: { value: 0 },
       uNextBlend: { value: 0 },
+      uEnterBlend: { value: 0 },
       uHold: { value: 0 },
       uSlitHold: { value: 0 },
       uLiveAlpha: { value: 0 },
@@ -886,6 +894,7 @@ export function createIntroProloguePass(): IntroProloguePass {
     u.uCanonicalT.value = state.canonicalT;
     u.uActP.value = state.actP;
     u.uNextBlend.value = state.nextBlend;
+    u.uEnterBlend.value = state.enterBlend;
     u.uHold.value = state.hold;
     u.uSlitHold.value = state.slitHold;
     u.uLiveAlpha.value = state.liveAlpha;

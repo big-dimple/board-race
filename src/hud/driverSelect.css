@@ -32,7 +32,8 @@
   background: radial-gradient(circle at 28% 48%, color-mix(in srgb, var(--driver-color) 16%, transparent), transparent 52%);
   transition: background .28s ease-out;
 }
-.driver-select.on { display: grid; }
+@keyframes introMenuReveal { from { opacity: 0.02; } to { opacity: 1; } }
+.driver-select.on { display: grid; animation: introMenuReveal 0.42s cubic-bezier(0.22, 1, 0.36, 1) both; }
 #hud-layer.driver-select-active > .hud,
 #hud-layer.driver-select-active > .race-tower { visibility: hidden; }
 #hud-layer.driver-select-active > .driver-select { visibility: visible; }

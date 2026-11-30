@@ -44,23 +44,24 @@
   - 在 [`src/main.ts`](../src/main.ts) 新增 `finalSparedCircuitCase`（4 场景：途中 `spared` 第 7 门激活结算、第 7 门本身 `spared` 翻滚期激活结算、宽距冲出+过第 1 门+逆向折返过线+续赛第 1 门对齐、第 2 轮起点未误激活且第 7 门正确激活）并接入 [`harness/screenshot.mjs`](../harness/screenshot.mjs)；
   - 修改后全量通过 `npx tsc --noEmit && npm run build`（`505ms`）、`npm run verify:smoke`（双端含 `finalSparedCircuitCase`、`desktop frameMs=10.20ms`、`mobile frameMs=7.42ms`）、`npm run verify:team`、`npm run verify:collision`、`npm run verify:portrait`（5/5）、`node harness/missile-portrait.mjs`（8/8）。
 
-## 26 秒六幕玩梗开场序幕（`2026 · 跑分已死，下海决胜`）
-- **六幕戏剧结构与叙事视觉（[introProloguePass.ts](../src/cel/introProloguePass.ts)、[introPrologue.ts](../src/hud/introPrologue.ts)、[introPrologue.css](../src/hud/introPrologue.css)）**：
-  - **Act 1 (`0.0s–5.4s` · `BENCHMARK_RIG`)**：冷蓝 SOTA 跑分控制台网格、三尺度波前与脉冲仪表环；吐槽 2026 年大模型「PPT 99.9%，真本事全在服务器繁忙」，指针悬停可拓出一圈暖金静态区。
-  - **Act 2 (`5.4s–11.4s` · `FLAPS_ROLLCALL`)**：12 行对角机械翻牌屏（携带 `GLM 盛唐俊杰 / ChatGPT 山姆傲慢 / Gemini 美国豆包 / Kimi KK / Claude 打你嗷 / DeepSeek 梁圣梁子` 六色铭牌条纹），将虚高跑分一页页掀翻，露出远处碧蓝海域日出。
-  - **Act 3 (`11.4s–17.2s` · `TURBINE_VORTEX`)**：Gargantua 级青金多普勒水涡事件视界 + 导弹战术准星刻度 + 径向浪花速度线；宣告「没有对齐税，没有降智，擦柱不死叫身残志坚，三飞封神才配叫猛男」。
-  - **Act 4 (`17.2s–21.8s` · `PORTAL_CORRIDOR`)**：5 层（低配档 3 层）对数深度海上水门长廊透出实时 3D 海面与 6 艘赛艇实景，使用解析像素足迹 `aaRule` 杜绝循环内 `fwidth()` D3D11 告警。
-  - **Act 5 (`21.8s–23.6s` · `VACUUM_SLIT`)**：纵向快门压缩坍缩为一根微颤水平光弦并维持 `1.0s` 静默留白，最后中心白金点亮爆燃。
-  - **Act 6 (`23.6s–26.0s` · `DAYBREAK_BREACH`)**：24-tap 黄金角猫眼 Vogel 散景拉焦叠加海面晨光晕染与圆环散景，平稳交棒至「是男人，就飞三次。」与发车格实景。
-- **渲染零冗余与 D3D11 安全约束（[postPipeline.ts](../src/cel/postPipeline.ts)）**：
-  - 挂接 `IntroProloguePassLike`；前 3 幕（`needsLiveScene === false`）直接短路跳过 `PrePass`、3D 主场景、描边与泛光；第 4–6 幕复用主流程 `gradedTarget` 后按幕混合 Blender AgX / ACES 色调映射与三角时间抖动；全着色器以 `sq()` 替代可能出现负底数的 `pow(..., 2.0)`，实测 D3D11 ZERO `NaN` / ZERO 告警。
-- **手势合规 48 kHz 过程式声场与 Co-Breathing 交互（[introPrologueAudio.ts](../src/audio/introPrologueAudio.ts)、[audio.ts](../src/audio/audio.ts)）**：
-  - 复用 [`cinemaAudio.ts`](../src/audio/cinemaAudio.ts) DSP 原语与共轭对称 IFFT PADsynth，构造 4 轨谐波底噪、`2.2s` Hall 卷积混响与分幕打击/翻牌/晶铃/点火瞬态；提供 `setPrologueIsolated()` 隔离选角摇滚乐，未解锁时非阻塞展示「点击开启 48kHz 引擎声场」胶囊并在首次交互或异步解锁后自动贴合对齐时间轴。
-  - 支持鼠标/触控视线偏移牵引、轻点涟漪+音阶回应、按住 `>=180ms` 放慢时光至 `0.35×`，以及右上角 `跳过序幕 ›` 与双按 `Esc`、`prefers-reduced-motion: reduce`（`7.5s` 温和版）、`?intro=0|1` 参数控制；并在 [`teamExperience.ts`](../src/hud/teamExperience.ts) 与 [`driverSelect.ts`](../src/hud/driverSelect.ts) 暴露柔和的重播序幕入口。
+## 30 秒六幕玩梗开场序幕（`2026 · 跑分已死，下海决胜` · 动态编排与平滑渐退）
+- **节奏舒展与分幕动效语法（[introProloguePass.ts](../src/cel/introProloguePass.ts)、[introPrologue.ts](../src/hud/introPrologue.ts)、[introPrologue.css](../src/hud/introPrologue.css)）**：
+  - 全长由 `26.0s` 舒展调校至 **`30.0s`**（`prefers-reduced-motion: reduce` 同步为 `8.5s`），每句玩梗台词均留足 `3.0s–4.2s` 舒适可读停留窗；
+  - **Act 1 (`0.0s–6.4s` · `BENCHMARK_RIG`)**：`slotA` 采用水平扫描擦除（`terminal-wipe`），`slotB` 采用告警弹性弹出（`glitch-pop`），安全 DOM 高亮节点标注青/金/珊瑚关键字（`「地表最强」`、`99.9%`、`「服务器繁忙」`）；
+  - **Act 2 (`6.4s–13.8s` · `FLAPS_ROLLCALL`)**：`slotA` 以 3D 机械翻牌旋转跌落（`flap-drop`）进场，下方挂载 **六大顶流实时横向霓虹巡游长廊（`.intro-marquee`）**——按 `actP` 顺滑滚动走完 `01 GLM 盛唐俊杰` 至 `06 DeepSeek 梁圣梁子`，中央卡片自动放大聚光并匹配船体霓虹色与右下角同步点名；
+  - **Act 3 (`13.8s–20.6s` · `TURBINE_VORTEX`)**：`slotA`（规则宣言）采用上浮滚屏漂移（`scroll-drift`），`slotB`（`「身残志坚」` / `「猛男」`）采用重锤定格冲击（`grit-slam`）；
+  - **Act 4 (`20.6s–25.0s` · `PORTAL_CORRIDOR`)**：`slotA` 纵深推进（`portal-zoom`），`slotB` 离场时竖向压扁（`slit-squeeze`）无缝衔接 Act 5 水平光弦；5 层对数深度水门透出实时 3D 海面与赛艇；
+  - **Act 5 (`25.0s–26.8s` · `VACUUM_SLIT`)**：`25.60s–26.62s` `1.0s` 静默留白，末尾白金点火；
+  - **Act 6 (`26.8s–30.0s` · `DAYBREAK_BREACH`)**：`是男人，就飞三次。` 以光学散景淡亮（`dawn-bloom`）入场；`finaleResolve` 提前至 `actP = 0.42..0.78`（`t ≈ 29.3s`）完成 100% 实景海面融合。
+- **双向暗场呼吸转场与丝滑渐变退出（[introProloguePass.ts](../src/cel/introProloguePass.ts)、[driverSelect.css](../src/hud/driverSelect.css)、[teamExperience.css](../src/hud/teamExperience.css)）**：
+  - 着色器新增 `uEnterBlend` 与 `uNextBlend` 双向协同，在 Act 1↔2↔3↔4 切幕边界执行深海暗场交叉呼吸融合并伴随一条微弱青金水平光缝，消除硬切；
+  - `29.22s–30.0s` 期间 `.intro-prologue.is-finishing` 先将顶栏/底栏/进度条与边缘暗角柔和淡出至纯海面；`finish()` 在立即移除 `.is-visible` 与阻塞指针事件的同时启用 `.is-exiting`（`0.44s` `@keyframes introDissolveOut` 透明度与轻模糊溶解），配合 `.team-mode.on` 与 `.driver-select.on` 柔和淡入（`introMenuReveal`），实现自然完赛与跳过的零闪切交接。
+- **渲染与 48 kHz 声场同步（[introPrologueAudio.ts](../src/audio/introPrologueAudio.ts)、[postPipeline.ts](../src/cel/postPipeline.ts)）**：
+  - [`introPrologueAudio.ts`](../src/audio/introPrologueAudio.ts) 全部分幕时间窗、静默点火瞬态与回退节拍与 `30.0s` 剧本精准锁步，结尾 `0.62..1.0` 区间柔和淡出并平滑移交主菜单；D3D11 全流程保持零 `NaN`、零 LOOP 内 `fwidth()` 告警。
 - **自动化与真机 GPU 验收**：
-  - [`src/main.ts`](../src/main.ts) 新增 `introPrologueCase` 六幕状态机+自然完赛+重播跳过契约，已接入 [`harness/screenshot.mjs`](../harness/screenshot.mjs)；[`harness/portrait.mjs`](../harness/portrait.mjs) 与 [`harness/kickstart.mjs`](../harness/kickstart.mjs) 同步覆盖真实首屏序幕跳过入局流；
-  - 构建与全量测试通过：`npx tsc --noEmit && npm run build`（`661ms`）、`npm run verify:smoke`、`npm run verify:audio`、`npm run verify:collision`、`node harness/missile-portrait.mjs`（8/8）、`npm run verify:team`、`npm run verify:portrait`（5/5）、`node harness/kickstart.mjs`（14/14）；
-  - Windows Edge（Intel UHD 630 Direct3D11，1440×900 / 390×844 / 844×390）14 张真机抓图目检通过，0 `pageerror` / 0 `console.error` / 0 序幕着色器告警。
+  - [`src/main.ts`](../src/main.ts)（`introPrologueCase`）与 [`harness/screenshot.mjs`](../harness/screenshot.mjs) 同步校验 `30.0s` 六幕节点及 Act 2 `marqueeVisible` 契约；
+  - 全量验证全部一次通过：`npx tsc --noEmit && npm run build`（`753ms`）、`npm run verify:smoke`、`npm run verify:portrait`（5/5）、`npm run verify:audio`、`npm run verify:collision`、`npm run verify:team`、`node harness/kickstart.mjs`（14/14）、`node harness/missile-portrait.mjs`（8/8）；
+  - Windows Edge（NVIDIA GeForce GTX 1050 Ti Direct3D11，1440×900 / 390×844 / 844×390）实机多分辨率截图巡检通过：Act 2 六强滚播、Act 3/4/6 动态字幕与海面渐变退出构图清晰、无遮挡重叠，0 `pageerror` / 0 `console.error` / 0 序幕着色器告警。
 
 ## 遗留风险与唯一后续
 - 浏览器自动化仍基于 WSL Chromium/SwiftShader 与 Windows Edge 桌面硬件 GPU，**实体手机（OnePlus 15 Chrome / iOS Safari）实机帧率、安全区与长时发热**待实机线上回归确认。
