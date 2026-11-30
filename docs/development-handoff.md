@@ -63,10 +63,13 @@
   - 全量验证全部一次通过：`npx tsc --noEmit && npm run build`（`753ms`）、`npm run verify:smoke`、`npm run verify:portrait`（5/5）、`npm run verify:audio`、`npm run verify:collision`、`npm run verify:team`、`node harness/kickstart.mjs`（14/14）、`node harness/missile-portrait.mjs`（8/8）；
   - Windows Edge（NVIDIA GeForce GTX 1050 Ti Direct3D11，1440×900 / 390×844 / 844×390）实机多分辨率截图巡检通过：Act 2 六强滚播、Act 3/4/6 动态字幕与海面渐变退出构图清晰、无遮挡重叠，0 `pageerror` / 0 `console.error` / 0 序幕着色器告警。
 
-## 第二幕纯化与 Claude（`kai.webp`）手部解剖精修
-- **第二幕滚播底幕降噪（[introProloguePass.ts](../src/cel/introProloguePass.ts)、[introPrologue.css](../src/hud/introPrologue.css)）**：将 `ACT1_BODY` 由花哨的 `12×9` 多色棋盘格翻牌替换为低干扰深海夜色地平线 + 双束轻柔和体积光锥 + 中央阅读暗槽，并在 `.intro-marquee` 增加上下渐变细轨线、提高侧栏卡片透明可读度（`0.66`）与聚焦态内部微染色，全面消除背景花屏对文字和车手名牌的抢镜干扰。
-- **Claude（打你嗷）立绘重绘修复（[kai.webp](../src/assets/drivers/kai.webp)、[LICENSES.md](../src/assets/drivers/LICENSES.md)）**：针对原立绘右手扭曲及左手反抓袖口的手部解剖错误，基于原角色面部、湿发、青绿霓虹白黑战衣与海雾氛围重绘为「左前臂单手自然轻扶高领（拇指贴内侧喉部、四指自然向左曲折、右臂自然垂落无交叉反手）」，严格裁切回 `640×960` WebP 并更新 [`LICENSES.md`](../src/assets/drivers/LICENSES.md) SHA-256（`73246c6e...`）。
-- **验证收口**：修改后通过 `npx tsc --noEmit && npm run build`（`605ms`）与 `npm run verify:smoke`（双端均过）；并在 Windows Edge Direct3D 11 实机抓取桌面（`1440×900`）、手机竖屏（`390×844`）、手机横屏（`844×390`）Act 2 全程及选角界面 Claude 新立绘，目检清晰锐利、0 `pageerror` / 0 告警。
+## 第二幕纯化、视觉玩梗升级、Claude（`kai.webp`）手部精修与竖屏「身残志坚」中置大字改造
+- **第二幕视觉玩梗全面升级（[introProloguePass.ts](../src/cel/introProloguePass.ts)、[introPrologue.ts](../src/hud/introPrologue.ts)、[introPrologue.css](../src/hud/introPrologue.css)）**：
+  - `ACT1_BODY` 保留中央安静阅读暗槽，同时在上方夜空加入 **6 根全息「99.9% SOTA 榜单」柱状图**（随进度顺序触发珊瑚红断网闪烁 glitch 并物理坍塌下沉），在下方深海面投射 **6 道匹配车手霓虹配色的 V 型水翼尾迹与弓浪亮斑**，将“PPT 跑分作废、全员断网下海”直接用画面讲出来；
+  - 新增 `SOTA 99.9% ✕ 已拔网线 · 下海决胜` 印章徽标，并将 `.intro-marquee` 六强滚播名牌升级为 **3D 车手立绘头像 + AI 玩梗吐槽文案卡**，窄屏竖屏（`390×844`）同步抬升 Act 3/4 `lower` 字幕以防贴底。
+- **Claude（打你嗷）立绘重绘修复（[kai.webp](../src/assets/drivers/kai.webp)、[LICENSES.md](../src/assets/drivers/LICENSES.md)）**：针对原立绘右手扭曲及左手反抓袖口错误重绘为「左前臂单手自然轻扶高领、右臂自然垂落」，严格裁切 `640×960` WebP 并更新 SHA-256（`73246c6e...`）。
+- **手机竖屏「撞柱 · 身残志坚」主体视觉升级（[hud.css](../src/hud/hud.css)）**：移除此前被压在底部安全区里、仅 `40px` 高的小号单行缩略卡，改为锚定于 `--portrait-control-bottom + --portrait-action-height` 正上方中区开阔海面的**两行大片毛笔标题卡**（`clamp(44px, 12.2vw, 60px)`、`[命硬]` 印章同步等比放大，避让左上角排名塔/电台与底部触控圆键，保持零遮挡与零溢出）。
+- **验证收口**：修改全部完成后通过 `npx tsc --noEmit && npm run build`（`589ms`）、`npm run verify:smoke`（双端均过）及 `npm run verify:portrait`（`320x568` / `360x640` / `390x844` / `430x932` / `390x844-real-start` 全部 5/5 通过）；并在 Windows Edge NVIDIA GeForce GTX 1050 Ti Direct3D 11 实机抓图目检通过（`1440×900` Act 2、`390×844` Act 2/3B/身残志坚、`320×568` 身残志坚、`844×390` Act 2），0 `pageerror` / 0 `console.error` / 0 序幕着色器告警。
 
 ## 遗留风险与唯一后续
 - 浏览器自动化仍基于 WSL Chromium/SwiftShader 与 Windows Edge 桌面硬件 GPU，**实体手机（OnePlus 15 Chrome / iOS Safari）实机帧率、安全区与长时发热**待实机线上回归确认。

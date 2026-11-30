@@ -487,17 +487,77 @@ body.intro-idle .intro-prologue {
   letter-spacing: 0.10em;
 }
 
-/* --- Act 2 Rolling Horizontal 6-Driver Neon Marquee --- */
+/* --- Act 2 "SOTA Cancelled / Going Swimming" Visual Stamp --- */
+.intro-act2-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(6, 16, 38, 0.72);
+  border: 1px solid rgba(255, 122, 89, 0.36);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: scale(0.9) translateY(8px);
+  filter: blur(6px);
+  transition:
+    opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.52s ease,
+    transform 0.58s cubic-bezier(0.18, 1.22, 0.36, 1);
+}
+
+.intro-act2-stamp.is-empty {
+  display: none;
+}
+
+.intro-act2-stamp.is-shown {
+  opacity: 1;
+  filter: blur(0px);
+  transform: scale(1) translateY(0);
+}
+
+.intro-act2-stamp.is-leaving {
+  opacity: 0;
+  filter: blur(5px);
+  transform: scale(0.94) translateY(-8px);
+}
+
+.intro-stamp-old {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: rgba(168, 212, 238, 0.62);
+  text-decoration: line-through;
+  text-decoration-color: #ff6952;
+  text-decoration-thickness: 2px;
+}
+
+.intro-stamp-arrow {
+  font-size: 11px;
+  font-weight: 900;
+  color: #ff8c66;
+}
+
+.intro-stamp-new {
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #ffe28a;
+  text-shadow: 0 0 12px rgba(255, 212, 112, 0.48);
+}
+
+/* --- Act 2 Rolling Horizontal 6-Driver Portrait Dossier Marquee --- */
 .intro-marquee {
-  --chip-w: 196px;
-  --chip-gap: 16px;
+  --chip-w: 274px;
+  --chip-gap: 18px;
   position: relative;
-  width: min(920px, 96vw);
-  height: 114px;
+  width: min(980px, 96vw);
+  height: 124px;
   overflow: hidden;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
-  mask-image: linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 9%, #000 91%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 9%, #000 91%, transparent 100%);
   opacity: 0;
   filter: blur(8px);
   transform: translateY(14px);
@@ -515,7 +575,7 @@ body.intro-idle .intro-prologue {
   right: 8%;
   height: 1px;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent 0%, rgba(120, 224, 255, 0.22) 50%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, rgba(120, 224, 255, 0.24) 50%, transparent 100%);
 }
 .intro-marquee::before { top: 0; }
 .intro-marquee::after { bottom: 0; }
@@ -553,16 +613,19 @@ body.intro-idle .intro-prologue {
 
 .intro-marquee-chip {
   flex: 0 0 var(--chip-w);
+  display: flex;
+  align-items: center;
+  gap: 12px;
   box-sizing: border-box;
-  padding: 10px 14px 11px;
-  border-radius: 12px;
+  padding: 9px 13px 9px 10px;
+  border-radius: 13px;
   text-align: left;
-  background: linear-gradient(160deg, rgba(8, 20, 44, 0.88) 0%, rgba(4, 11, 26, 0.82) 100%);
+  background: linear-gradient(160deg, rgba(8, 20, 44, 0.90) 0%, rgba(4, 11, 26, 0.84) 100%);
   border: 1px solid rgba(190, 232, 255, 0.22);
   border-left: 3px solid var(--chip-accent, #2de4e0);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.46);
   opacity: 0.66;
-  transform: scale(0.94);
+  transform: scale(0.93);
   transition:
     opacity 0.28s ease,
     transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
@@ -573,16 +636,39 @@ body.intro-idle .intro-prologue {
 
 .intro-marquee-chip.is-focus {
   opacity: 1;
-  transform: scale(1.06);
+  transform: scale(1.05);
   background: linear-gradient(
     155deg,
-    color-mix(in srgb, var(--chip-accent, #2de4e0) 16%, rgba(10, 24, 52, 0.94)) 0%,
-    rgba(5, 13, 30, 0.90) 100%
+    color-mix(in srgb, var(--chip-accent, #2de4e0) 18%, rgba(10, 24, 52, 0.96)) 0%,
+    rgba(5, 13, 30, 0.92) 100%
   );
   border-color: var(--chip-accent, #2de4e0);
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.62),
-    0 0 24px color-mix(in srgb, var(--chip-accent, #2de4e0) 34%, transparent);
+    0 10px 28px rgba(0, 0, 0, 0.64),
+    0 0 24px color-mix(in srgb, var(--chip-accent, #2de4e0) 36%, transparent);
+}
+
+.intro-marquee-avatar {
+  flex: 0 0 auto;
+  width: 56px;
+  height: 76px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--chip-accent, #2de4e0) 58%, transparent);
+  background: rgba(6, 14, 32, 0.9);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+.intro-marquee-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.intro-marquee-body {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .intro-marquee-head {
@@ -605,12 +691,12 @@ body.intro-idle .intro-prologue {
   font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.06em;
-  color: rgba(226, 244, 255, 0.9);
+  color: rgba(226, 244, 255, 0.92);
 }
 
 .intro-marquee-nick {
-  margin-top: 4px;
-  font-size: 19px;
+  margin-top: 3px;
+  font-size: 18px;
   font-weight: 900;
   letter-spacing: 0.05em;
   color: #ffffff;
@@ -618,14 +704,16 @@ body.intro-idle .intro-prologue {
 }
 
 .intro-marquee-tag {
-  margin-top: 3px;
+  margin-top: 4px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  color: rgba(204, 232, 248, 0.78);
-  white-space: nowrap;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: rgba(220, 238, 255, 0.84);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .intro-bottombar {
@@ -721,12 +809,15 @@ body.intro-idle .intro-prologue {
     font-size: 10px;
     letter-spacing: 0.16em;
   }
+  .intro-stage[data-layout="lower"] {
+    margin-bottom: clamp(44px, 11vh, 96px);
+  }
   .intro-zh {
-    font-size: clamp(18px, 5.2vw, 24px);
+    font-size: clamp(19.5px, 5.5vw, 25px);
     padding-inline: 6px;
   }
   .intro-slot.is-question .intro-zh {
-    font-size: clamp(20px, 5.8vw, 27px);
+    font-size: clamp(21px, 6vw, 28px);
   }
   .intro-slot.is-dawn .intro-zh {
     font-size: clamp(24px, 7.4vw, 32px);
@@ -735,14 +826,19 @@ body.intro-idle .intro-prologue {
     font-size: 12px;
   }
   .intro-marquee {
-    --chip-w: 162px;
+    --chip-w: 228px;
     --chip-gap: 12px;
-    height: 100px;
-    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
-    mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+    height: 112px;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 95%, transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 95%, transparent 100%);
   }
   .intro-marquee-chip {
-    padding: 8px 11px 9px;
+    gap: 10px;
+    padding: 8px 10px 8px 8px;
+  }
+  .intro-marquee-avatar {
+    width: 48px;
+    height: 66px;
   }
   .intro-marquee-nick {
     font-size: 16.5px;
@@ -786,20 +882,30 @@ body.intro-idle .intro-prologue {
   .intro-en {
     font-size: clamp(11px, 3vh, 13px);
   }
+  .intro-act2-stamp {
+    display: none !important;
+  }
   .intro-marquee {
-    --chip-w: 152px;
-    --chip-gap: 10px;
-    height: 82px;
+    --chip-w: 222px;
+    --chip-gap: 12px;
+    height: 88px;
   }
   .intro-marquee-chip {
-    padding: 6px 10px 7px;
+    gap: 8px;
+    padding: 6px 9px 6px 7px;
+  }
+  .intro-marquee-avatar {
+    width: 40px;
+    height: 54px;
   }
   .intro-marquee-nick {
-    font-size: 15px;
-    margin-top: 2px;
+    font-size: 14.5px;
+    margin-top: 1px;
   }
   .intro-marquee-tag {
     font-size: 10px;
+    margin-top: 2px;
+    -webkit-line-clamp: 1;
   }
   .intro-whisper {
     font-size: 10.5px;

@@ -314,23 +314,23 @@ vec3 evalAct(vec2 uv, float p, float asp) {
 }
 `;
 
-// ACT 1: Clean Pre-Dawn Abyssal Hydro-Horizon Broadcast Stage behind the 6-Driver Marquee
+// ACT 1: Sinking Holographic SOTA Bars up top + 6 Neon Hydro-Wakes on Dark Ocean below
 const ACT1_BODY = /* glsl */ `
 vec3 evalAct(vec2 uv, float p, float asp) {
   float holdSlow = mix(1.0, 0.38, clamp(uHold, 0.0, 1.0));
   vec2 ptrShift = (uPtr - 0.5) * vec2(0.032, 0.022);
   vec2 q = (uv - 0.5 + ptrShift) * vec2(asp, 1.0);
 
-  // Low horizon leaves an uncluttered deep-navy studio stage behind headline & rolling marquee
-  float horizon = 0.36 + (uPtr.y - 0.5) * 0.025;
+  // Horizon at y = 0.36 gives upper sky for collapsing SOTA bars, clean mid trough for text/marquee, and lower sea for boat wakes
+  float horizon = 0.36 + (uPtr.y - 0.5) * 0.022;
   float skyBand = clamp((uv.y - horizon) / max(1.0 - horizon, 0.01), 0.0, 1.0);
-  vec3 skyCol = mix(vec3(0.028, 0.072, 0.145), vec3(0.008, 0.018, 0.046), pow(skyBand, 0.68));
+  vec3 skyCol = mix(vec3(0.028, 0.072, 0.145), vec3(0.008, 0.018, 0.048), pow(skyBand, 0.68));
 
-  // Soft pre-dawn paddock horizon gleam & subtle volumetric searchlight cones
-  float horizonGlow = exp(-abs(uv.y - horizon) * 42.0) * (0.45 + 0.30 * ss(0.15, 0.95, p));
+  // Soft pre-dawn horizon gleam & volumetric paddock searchlights
+  float horizonGlow = exp(-abs(uv.y - horizon) * 40.0) * (0.48 + 0.28 * ss(0.15, 0.95, p));
   float horizCenter = exp(-sq(q.x * 1.45));
   skyCol += vec3(0.18, 0.58, 0.72) * horizonGlow * (0.35 + 0.65 * horizCenter);
-  skyCol += vec3(0.88, 0.62, 0.28) * exp(-abs(uv.y - horizon) * 90.0) * horizCenter * (0.20 + 0.25 * p);
+  skyCol += vec3(0.92, 0.64, 0.28) * exp(-abs(uv.y - horizon) * 86.0) * horizCenter * (0.22 + 0.24 * p);
 
   float flapPulse = clamp(uBeat.z, 0.0, 1.0);
   float sweepA = sin(uTime * 0.38 * holdSlow + p * 1.4) * 0.22 + (uPtr.x - 0.5) * 0.18;
@@ -339,23 +339,81 @@ vec3 evalAct(vec2 uv, float p, float asp) {
   float coneB = exp(-sq((q.x + (uv.y - horizon) * (0.42 + sweepB)) * 4.2)) * smoothstep(horizon - 0.02, horizon + 0.55, uv.y);
   skyCol += vec3(0.12, 0.42, 0.58) * (coneA + coneB * 0.8) * (0.14 + 0.10 * flapPulse);
 
-  // Calm dark glass sea surface below the horizon with slow longitudinal swells
+  // --- Upper Sky Joke: 6 Holographic "99.9% SOTA" Bar Columns glitching & sinking sequentially ---
+  float upperMask = ss(0.58, 0.70, uv.y) * (1.0 - ss(0.91, 0.96, uv.y));
+  if (upperMask > 0.002) {
+    float chartW = asp < 0.85 ? 0.88 : 0.64;
+    float barBase = 0.62;
+    float uSpan = (uv.x - (0.5 - chartW * 0.5)) / max(chartW, 0.01);
+    if (uSpan >= 0.0 && uSpan <= 1.0) {
+      float fCol = uSpan * 6.0;
+      float barIdx = floor(clamp(fCol, 0.0, 5.999));
+      float barX = fract(fCol);
+
+      // Diagonal collapse wave hits bar 0..5 across p = 0.08..0.82
+      float killWave = clamp((p - (0.08 + barIdx * 0.105)) / 0.24, 0.0, 1.0);
+      float glitchPulse = sin(killWave * PI);
+      float jx = (hash21(vec2(floor(uv.y * 42.0), floor(uTime * 14.0) + barIdx)) - 0.5) * 0.22 * glitchPulse;
+      float inBar = ss(0.18, 0.23, barX + jx) * (1.0 - ss(0.77, 0.82, barX + jx));
+
+      float fullHeight = 0.25 + 0.025 * hash21(vec2(barIdx, 3.7));
+      float curHeight = fullHeight * (1.0 - 0.88 * io5(killWave));
+      float relY = uv.y - barBase;
+      float barBody = inBar * ss(0.0, 0.012, relY) * (1.0 - ss(curHeight - 0.012, curHeight, relY));
+      float capGlow = inBar * exp(-abs(relY - curHeight) * 140.0) * step(0.01, curHeight);
+
+      // Horizontal SOTA 99% hairline grid behind bars
+      float chartTicks = exp(-abs(fract(relY * 22.0) - 0.5) * 28.0) * ss(0.0, 0.02, relY) * (1.0 - ss(0.24, 0.28, relY));
+      skyCol += vec3(0.18, 0.44, 0.66) * chartTicks * upperMask * 0.08;
+
+      vec3 sotaCol = mix(vec3(0.22, 0.82, 0.98), vec3(1.05, 0.34, 0.28), smoothstep(0.05, 0.45, killWave));
+      sotaCol *= mix(1.0, 0.35, smoothstep(0.60, 1.0, killWave));
+      skyCol += sotaCol * (barBody * 0.16 + capGlow * 0.26) * upperMask;
+    }
+  }
+
+  // --- Calm Dark Ocean below horizon + 6 Perspective Neon Hydro-Wakes ---
   float wY = max(horizon - uv.y, 0.0);
   float swellA = vnoise(vec2(q.x * 4.5 + uTime * 0.28 * holdSlow, 2.8 / max(wY + 0.09, 0.09) - uTime * 0.75 * holdSlow));
   float swellB = vnoise(vec2(q.x * 9.5 - uTime * 0.18 * holdSlow, 5.2 / max(wY + 0.10, 0.10) - uTime * 1.15 * holdSlow));
   float ripple = clamp(swellA * 0.65 + swellB * 0.35, 0.0, 1.0);
   vec3 seaCol = mix(vec3(0.007, 0.020, 0.048), vec3(0.024, 0.105, 0.165), ripple * exp(-wY * 3.8));
   float specTrack = exp(-sq(q.x * 3.2)) * exp(-wY * 6.5) * (0.45 + 0.55 * ss(0.42, 0.92, ripple));
-  seaCol += vec3(0.28, 0.72, 0.84) * specTrack * 0.36;
+  seaCol += vec3(0.24, 0.64, 0.78) * specTrack * 0.28;
+
+  // 6 diverging racing wakes carving cleanly across the dark sea surface
+  float focusLane = clamp(p * 5.2, 0.0, 5.0);
+  float seaDepth = clamp(wY / max(horizon, 0.01), 0.0, 1.0);
+  float persp = 0.26 + 0.92 * seaDepth;
+  float wakeFade = ss(0.02, 0.16, seaDepth) * (1.0 - ss(0.86, 1.0, seaDepth));
+  if (wakeFade > 0.002) {
+    float spreadX = (uv.x - 0.5 + ptrShift.x * 0.6) / persp;
+    float wakeTrack = fract(spreadX * 5.2 + 0.5);
+    float laneF = clamp(floor(spreadX * 5.2 + 3.0), 0.0, 5.0);
+    float inRange = step(-2.65, spreadX * 5.2) * step(spreadX * 5.2, 2.65);
+
+    // Dual V-wake ribbons & travelling bow spray pearl synced to marquee focus
+    float vEdge = abs(abs(wakeTrack - 0.5) - (0.04 + 0.22 * seaDepth));
+    float wakeLine = exp(-vEdge * mix(55.0, 22.0, seaDepth)) * inRange;
+    float bowProgress = fract(p * 2.4 + hash21(vec2(laneF, 9.1)) * 0.65);
+    float bowZ = mix(0.85, 0.12, bowProgress);
+    float bowPearl = exp(-sq((seaDepth - bowZ) * 9.5)) * exp(-sq((wakeTrack - 0.5) * 14.0)) * inRange;
+
+    float laneFocus = exp(-sq((laneF - focusLane) * 0.95));
+    vec3 wHue = driverHue(laneF);
+    float boost = mix(0.32, 1.05, laneFocus);
+    seaCol += wHue * (wakeLine * 0.34 + bowPearl * 0.58) * boost * wakeFade;
+    seaCol += vec3(0.88, 0.96, 1.0) * bowPearl * laneFocus * 0.35 * wakeFade;
+  }
 
   vec3 col = mix(seaCol, skyCol, ss(horizon - 0.006, horizon + 0.006, uv.y));
 
-  // Quiet center typography + marquee trough so floating driver chips read effortlessly
-  float stageQuiet = exp(-sq((uv.y - 0.50) * 3.8)) * exp(-sq((uv.x - 0.50) * 1.35));
-  col *= 1.0 - 0.40 * stageQuiet;
+  // Protected calm dark reading trough across the middle text + marquee band
+  float stageQuiet = exp(-sq((uv.y - 0.50) * 4.2)) * exp(-sq((uv.x - 0.50) * 1.35));
+  col *= 1.0 - 0.42 * stageQuiet;
 
-  float vig = ss(0.40, 1.18, length((uv - 0.5) * vec2(asp * 0.86, 1.06)));
-  col *= 1.0 - 0.44 * vig;
+  float vig = ss(0.42, 1.18, length((uv - 0.5) * vec2(asp * 0.86, 1.06)));
+  col *= 1.0 - 0.42 * vig;
 
   float clickWave = uClickPulse * exp(-sq((length((uv - uClickUv) * vec2(asp, 1.0)) - 0.65 * (1.0 - uClickPulse)) * 16.0));
   col += vec3(0.45, 0.92, 1.05) * clickWave * 0.42;

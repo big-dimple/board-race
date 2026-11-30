@@ -9,6 +9,7 @@
 import type * as THREE from 'three';
 import type { IntroProloguePass } from '../cel/introProloguePass';
 import type { IntroPrologueAudio } from '../audio/introPrologueAudio';
+import { DRIVER_PROFILES } from '../game/racers';
 import './introPrologue.css';
 
 export const INTRO_CANONICAL_DUR = 30.0;
@@ -55,6 +56,7 @@ interface ActScript {
 }
 
 interface MarqueeDriver {
+  readonly id: string;
   readonly no: string;
   readonly model: string;
   readonly nick: string;
@@ -63,13 +65,15 @@ interface MarqueeDriver {
 }
 
 const MARQUEE_DRIVERS: readonly MarqueeDriver[] = [
-  { no: '01', model: 'GLM', nick: '盛唐俊杰', tag: '平衡型 · 线路稳', color: '#ff3d7f' },
-  { no: '02', model: 'ChatGPT', nick: '山姆傲慢', tag: '飞行专家 · 空刹准', color: '#2dc7ff' },
-  { no: '03', model: 'Gemini', nick: '美国豆包', tag: '起步猎手 · 爆发猛', color: '#ffd23f' },
-  { no: '04', model: 'Kimi', nick: 'KK', tag: '贴身强攻 · 晚刹狠', color: '#ff7847' },
-  { no: '05', model: 'Claude', nick: '打你嗷', tag: '基准冠军 · 零误差', color: '#2ee66b' },
-  { no: '06', model: 'DeepSeek', nick: '梁圣梁子', tag: '漂移赌徒 · 神级线', color: '#8a5cff' },
+  { id: 'axle', no: '01', model: 'GLM', nick: '盛唐俊杰', tag: '榜单写腻了 · 下海拼手速', color: '#ff3d7f' },
+  { id: 'tide', no: '02', model: 'ChatGPT', nick: '山姆傲慢', tag: '发布会战神 · 期货大师下海', color: '#2dc7ff' },
+  { id: 'sol', no: '03', model: 'Gemini', nick: '美国豆包', tag: '百万上下文 · 起步绝不卡壳', color: '#ffd23f' },
+  { id: 'reef', no: '04', model: 'Kimi', nick: 'KK', tag: '长文本卷王 · 贴身硬刚到底', color: '#ff7847' },
+  { id: 'kai', no: '05', model: 'Claude', nick: '打你嗷', tag: '写码天花板 · 撞柱算我出 Bug', color: '#2ee66b' },
+  { id: 'jinx', no: '06', model: 'DeepSeek', nick: '梁圣梁子', tag: '深度思考中… · 干脆油门焊死', color: '#8a5cff' },
 ] as const;
+
+const PROFILE_BY_ID = new Map(DRIVER_PROFILES.map((p) => [p.id, p]));
 
 const INTRO_ACTS: readonly ActScript[] = [
   {
@@ -273,6 +277,7 @@ export class IntroPrologue {
   private readonly skipButton: HTMLButtonElement;
   private readonly soundPill: HTMLButtonElement;
   private readonly stageEl: HTMLDivElement;
+  private readonly act2StampEl: HTMLDivElement;
   private readonly slotAEl: HTMLDivElement;
   private readonly slotBEl: HTMLDivElement;
   private readonly marqueeEl: HTMLDivElement;
@@ -365,6 +370,20 @@ export class IntroPrologue {
     this.stageEl.dataset.layout = 'center';
     this.stageEl.dataset.mode = 'pair';
 
+    this.act2StampEl = document.createElement('div');
+    this.act2StampEl.className = 'intro-act2-stamp is-empty';
+    this.act2StampEl.setAttribute('aria-hidden', 'true');
+    const stampOld = document.createElement('span');
+    stampOld.className = 'intro-stamp-old';
+    stampOld.textContent = 'SOTA 99.9%';
+    const stampCross = document.createElement('span');
+    stampCross.className = 'intro-stamp-arrow';
+    stampCross.textContent = '✕';
+    const stampNew = document.createElement('span');
+    stampNew.className = 'intro-stamp-new';
+    stampNew.textContent = '已拔网线 · 下海决胜';
+    this.act2StampEl.append(stampOld, stampCross, stampNew);
+
     this.slotAEl = this.createSlot();
     this.slotBEl = this.createSlot();
 
@@ -374,9 +393,26 @@ export class IntroPrologue {
     this.marqueeTrackEl = document.createElement('div');
     this.marqueeTrackEl.className = 'intro-marquee-track';
     for (const driver of MARQUEE_DRIVERS) {
+      const profile = PROFILE_BY_ID.get(driver.id);
       const chip = document.createElement('div');
       chip.className = 'intro-marquee-chip';
       chip.style.setProperty('--chip-accent', driver.color);
+
+      if (profile?.portraitUrl) {
+        const avatar = document.createElement('div');
+        avatar.className = 'intro-marquee-avatar';
+        const img = document.createElement('img');
+        img.src = profile.portraitUrl;
+        img.alt = '';
+        img.draggable = false;
+        img.decoding = 'async';
+        img.style.objectPosition = profile.portraitPosition || '50% 20%';
+        avatar.appendChild(img);
+        chip.appendChild(avatar);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'intro-marquee-body';
 
       const top = document.createElement('div');
       top.className = 'intro-marquee-head';
@@ -396,13 +432,14 @@ export class IntroPrologue {
       tag.className = 'intro-marquee-tag';
       tag.textContent = driver.tag;
 
-      chip.append(top, nick, tag);
+      body.append(top, nick, tag);
+      chip.appendChild(body);
       this.marqueeTrackEl.appendChild(chip);
       this.marqueeChips.push(chip);
     }
     this.marqueeEl.appendChild(this.marqueeTrackEl);
 
-    this.stageEl.append(this.slotAEl, this.slotBEl, this.marqueeEl);
+    this.stageEl.append(this.act2StampEl, this.slotAEl, this.slotBEl, this.marqueeEl);
 
     const bottombar = document.createElement('div');
     bottombar.className = 'intro-bottombar';
@@ -835,6 +872,11 @@ export class IntroPrologue {
       const floatIdx = shapedU * (MARQUEE_DRIVERS.length - 1);
       focusedDriverIdx = Math.min(ROLLCALL_LABELS.length - 1, Math.max(0, Math.round(floatIdx)));
 
+      this.act2StampEl.classList.remove('is-empty');
+      const showStamp = t >= 6.85 && t < 13.35;
+      this.act2StampEl.classList.toggle('is-shown', showStamp);
+      this.act2StampEl.classList.toggle('is-leaving', t >= 13.35);
+
       this.marqueeEl.classList.remove('is-empty');
       const showMarquee = t >= 7.25 && t < 13.45;
       this.marqueeEl.classList.toggle('is-shown', showMarquee);
@@ -844,6 +886,8 @@ export class IntroPrologue {
         this.marqueeChips[i].classList.toggle('is-focus', Math.abs(i - floatIdx) < 0.62);
       }
     } else {
+      this.act2StampEl.classList.add('is-empty');
+      this.act2StampEl.classList.remove('is-shown', 'is-leaving');
       this.marqueeEl.classList.add('is-empty');
       this.marqueeEl.classList.remove('is-shown', 'is-leaving');
     }
