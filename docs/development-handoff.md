@@ -48,7 +48,7 @@
 - **节奏舒展与分幕动效语法（[introProloguePass.ts](../src/cel/introProloguePass.ts)、[introPrologue.ts](../src/hud/introPrologue.ts)、[introPrologue.css](../src/hud/introPrologue.css)）**：
   - 全长由 `26.0s` 舒展调校至 **`30.0s`**（`prefers-reduced-motion: reduce` 同步为 `8.5s`），每句玩梗台词均留足 `3.0s–4.2s` 舒适可读停留窗；
   - **Act 1 (`0.0s–6.4s` · `BENCHMARK_RIG`)**：`slotA` 采用水平扫描擦除（`terminal-wipe`），`slotB` 采用告警弹性弹出（`glitch-pop`），安全 DOM 高亮节点标注青/金/珊瑚关键字（`「地表最强」`、`99.9%`、`「服务器繁忙」`）；
-  - **Act 2 (`6.4s–13.8s` · `FLAPS_ROLLCALL`)**：`slotA` 以 3D 机械翻牌旋转跌落（`flap-drop`）进场，下方挂载 **六大顶流实时横向霓虹巡游长廊（`.intro-marquee`）**——按 `actP` 顺滑滚动走完 `01 GLM 盛唐俊杰` 至 `06 DeepSeek 梁圣梁子`，中央卡片自动放大聚光并匹配船体霓虹色与右下角同步点名；
+  - **Act 2 (`6.4s–13.8s` · `PREDAWN_PADDOCK`)**：背景升级为深邃纯净的夜海平线与柔和聚光探照灯幕墙（移除旧版干扰阅读的多色翻牌棋盘格），`slotA` 以 3D 机械翻牌旋转跌落（`flap-drop`）进场，下方挂载上下微光轨道线包裹的 **六大顶流实时横向霓虹巡游长廊（`.intro-marquee`）**——按 `actP` 顺滑滚动走完 `01 GLM 盛唐俊杰` 至 `06 DeepSeek 梁圣梁子`，两侧卡片保持高可读性，中央卡片自动放大聚光并与右下角同步点名；
   - **Act 3 (`13.8s–20.6s` · `TURBINE_VORTEX`)**：`slotA`（规则宣言）采用上浮滚屏漂移（`scroll-drift`），`slotB`（`「身残志坚」` / `「猛男」`）采用重锤定格冲击（`grit-slam`）；
   - **Act 4 (`20.6s–25.0s` · `PORTAL_CORRIDOR`)**：`slotA` 纵深推进（`portal-zoom`），`slotB` 离场时竖向压扁（`slit-squeeze`）无缝衔接 Act 5 水平光弦；5 层对数深度水门透出实时 3D 海面与赛艇；
   - **Act 5 (`25.0s–26.8s` · `VACUUM_SLIT`)**：`25.60s–26.62s` `1.0s` 静默留白，末尾白金点火；
@@ -62,6 +62,11 @@
   - [`src/main.ts`](../src/main.ts)（`introPrologueCase`）与 [`harness/screenshot.mjs`](../harness/screenshot.mjs) 同步校验 `30.0s` 六幕节点及 Act 2 `marqueeVisible` 契约；
   - 全量验证全部一次通过：`npx tsc --noEmit && npm run build`（`753ms`）、`npm run verify:smoke`、`npm run verify:portrait`（5/5）、`npm run verify:audio`、`npm run verify:collision`、`npm run verify:team`、`node harness/kickstart.mjs`（14/14）、`node harness/missile-portrait.mjs`（8/8）；
   - Windows Edge（NVIDIA GeForce GTX 1050 Ti Direct3D11，1440×900 / 390×844 / 844×390）实机多分辨率截图巡检通过：Act 2 六强滚播、Act 3/4/6 动态字幕与海面渐变退出构图清晰、无遮挡重叠，0 `pageerror` / 0 `console.error` / 0 序幕着色器告警。
+
+## 第二幕纯化与 Claude（`kai.webp`）手部解剖精修
+- **第二幕滚播底幕降噪（[introProloguePass.ts](../src/cel/introProloguePass.ts)、[introPrologue.css](../src/hud/introPrologue.css)）**：将 `ACT1_BODY` 由花哨的 `12×9` 多色棋盘格翻牌替换为低干扰深海夜色地平线 + 双束轻柔和体积光锥 + 中央阅读暗槽，并在 `.intro-marquee` 增加上下渐变细轨线、提高侧栏卡片透明可读度（`0.66`）与聚焦态内部微染色，全面消除背景花屏对文字和车手名牌的抢镜干扰。
+- **Claude（打你嗷）立绘重绘修复（[kai.webp](../src/assets/drivers/kai.webp)、[LICENSES.md](../src/assets/drivers/LICENSES.md)）**：针对原立绘右手扭曲及左手反抓袖口的手部解剖错误，基于原角色面部、湿发、青绿霓虹白黑战衣与海雾氛围重绘为「左前臂单手自然轻扶高领（拇指贴内侧喉部、四指自然向左曲折、右臂自然垂落无交叉反手）」，严格裁切回 `640×960` WebP 并更新 [`LICENSES.md`](../src/assets/drivers/LICENSES.md) SHA-256（`73246c6e...`）。
+- **验证收口**：修改后通过 `npx tsc --noEmit && npm run build`（`605ms`）与 `npm run verify:smoke`（双端均过）；并在 Windows Edge Direct3D 11 实机抓取桌面（`1440×900`）、手机竖屏（`390×844`）、手机横屏（`844×390`）Act 2 全程及选角界面 Claude 新立绘，目检清晰锐利、0 `pageerror` / 0 告警。
 
 ## 遗留风险与唯一后续
 - 浏览器自动化仍基于 WSL Chromium/SwiftShader 与 Windows Edge 桌面硬件 GPU，**实体手机（OnePlus 15 Chrome / iOS Safari）实机帧率、安全区与长时发热**待实机线上回归确认。

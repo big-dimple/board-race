@@ -13,5 +13,5 @@ liveries are original to this project.
 | `tide.webp` | `91001a4dbbbf859fcc40fbf8fe0354926eae5b637d46cce17124b4414ccf78c0` |
 | `sol.webp` | `64533456c039772084e6aedee8e6597f9d6a4508caa343373dca772f40a67afd` |
 | `reef.webp` | `42ccffb7565a8c7f2fd88bb31e827705d0058195093c340c277d812103d73aea` |
-| `kai.webp` | `095a5bd2825da9143ae227a5c2a998171cc3f92231903770e6883dfda662af68` |
+| `kai.webp` | `73246c6e6601324f3da0a4181c26283a3c5251a4e32a3454f591cc46e3aa07ed` |
 | `jinx.webp` | `6b010269cd111b2f8babff5abe3e8695f1ff03e3b89f0fe4ccc252914263faaf` |

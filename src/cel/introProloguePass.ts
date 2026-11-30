@@ -314,85 +314,48 @@ vec3 evalAct(vec2 uv, float p, float asp) {
 }
 `;
 
-// ACT 1: 12-Row Diagonal Mechanical Split-Flap Rollcall shredding the benchmark into 6 AI Hydroplane Colors
+// ACT 1: Clean Pre-Dawn Abyssal Hydro-Horizon Broadcast Stage behind the 6-Driver Marquee
 const ACT1_BODY = /* glsl */ `
-vec3 oceanHorizonPreview(vec2 uv, float holdSlow, float asp) {
-  vec2 q = (uv - 0.5) * vec2(asp, 1.0);
-  float horizon = 0.46 + (uPtr.y - 0.5) * 0.04;
-  float skyG = ss(horizon - 0.04, 1.0, uv.y);
-  vec3 sky = mix(vec3(0.98, 0.62, 0.26), vec3(0.06, 0.16, 0.34), pow(skyG, 0.62));
-  float sunD = length(vec2(q.x - (uPtr.x - 0.5) * 0.12, uv.y - (horizon + 0.08)));
-  sky += vec3(1.45, 0.98, 0.45) * exp(-sunD * sunD * 22.0) * 0.85;
-  float wY = max(horizon - uv.y, 0.0);
-  float waveN = vnoise(vec2(q.x * 9.0 + uTime * 0.7 * holdSlow, 6.0 / max(wY + 0.06, 0.06) - uTime * 1.4 * holdSlow));
-  vec3 sea = mix(vec3(0.02, 0.18, 0.28), vec3(0.14, 0.64, 0.72), waveN * exp(-wY * 3.5));
-  sea += vec3(1.25, 0.86, 0.42) * exp(-abs(q.x) * 8.5) * exp(-wY * 6.0) * (0.55 + 0.45 * waveN);
-  return mix(sea, sky, step(horizon, uv.y));
-}
-
 vec3 evalAct(vec2 uv, float p, float asp) {
-  float holdSlow = mix(1.0, 0.42, clamp(uHold, 0.0, 1.0));
-  vec2 ptrOff = (uPtr - 0.5) * vec2(0.045, 0.032);
-  float sweep = ss(0.0, 0.92, p);
+  float holdSlow = mix(1.0, 0.38, clamp(uHold, 0.0, 1.0));
+  vec2 ptrShift = (uPtr - 0.5) * vec2(0.032, 0.022);
+  vec2 q = (uv - 0.5 + ptrShift) * vec2(asp, 1.0);
 
-  vec3 back = oceanHorizonPreview(uv + ptrOff * 0.4, holdSlow, asp);
-  vec3 front = mix(vec3(0.014, 0.024, 0.052), vec3(0.030, 0.055, 0.105), 1.0 - uv.y);
-  vec2 gp = uv * (asp < 0.85 ? vec2(8.0, 12.0) : vec2(14.0, 8.0));
-  vec2 gd = abs(fract(gp) - 0.5);
-  float frontGrid = max(1.0 - ss(0.0, 0.04, 0.5 - gd.x), 1.0 - ss(0.0, 0.04, 0.5 - gd.y));
-  front += vec3(0.24, 0.46, 0.76) * frontGrid * 0.16;
+  // Low horizon leaves an uncluttered deep-navy studio stage behind headline & rolling marquee
+  float horizon = 0.36 + (uPtr.y - 0.5) * 0.025;
+  float skyBand = clamp((uv.y - horizon) / max(1.0 - horizon, 0.01), 0.0, 1.0);
+  vec3 skyCol = mix(vec3(0.028, 0.072, 0.145), vec3(0.008, 0.018, 0.046), pow(skyBand, 0.68));
 
-  float rows = asp < 0.85 ? 10.0 : 12.0;
-  float cols = asp < 0.85 ? 6.0 : 9.0;
-  vec2 cell = vec2(uv.x * cols, (1.0 - uv.y) * rows);
-  vec2 id = floor(cell);
-  vec2 f = fract(cell);
+  // Soft pre-dawn paddock horizon gleam & subtle volumetric searchlight cones
+  float horizonGlow = exp(-abs(uv.y - horizon) * 42.0) * (0.45 + 0.30 * ss(0.15, 0.95, p));
+  float horizCenter = exp(-sq(q.x * 1.45));
+  skyCol += vec3(0.18, 0.58, 0.72) * horizonGlow * (0.35 + 0.65 * horizCenter);
+  skyCol += vec3(0.88, 0.62, 0.28) * exp(-abs(uv.y - horizon) * 90.0) * horizCenter * (0.20 + 0.25 * p);
 
-  // Diagonal cascade across board + driver hue per column
-  float diag = (id.x / cols) * 0.48 + (id.y / rows) * 0.52;
-  float rnd = hash21(id + 7.13) * 0.11;
-  float localT = clamp((sweep - diag * 0.58 - rnd) / 0.34, 0.0, 1.0);
-  float flipPhase = io5(localT);
-  float theta = flipPhase * PI;
-  float cosT = cos(theta);
-  float absC = max(abs(cosT), 0.035);
-
-  vec2 tp = vec2(cols, rows) / max(uRes, vec2(1.0));
-  bool topHalf = f.y < 0.5;
-  bool hingedTop = (topHalf && cosT >= 0.0) || (!topHalf && cosT < 0.0);
-
-  vec3 slab = topHalf ? front : back;
-  float driverSlot = floor(fract((id.x + floor(uBeat.y * 0.5)) / 6.0) * 6.0);
-  vec3 rHue = driverHue(driverSlot);
-
-  // Moving flap surface with perspective foreshortening
-  float flapVis = 1.0 - ss(0.95, 0.999, abs(cosT));
-  float fY = (f.y - 0.5) / absC + 0.5;
-  float inFlap = step(0.0, fY) * step(fY, 1.0) * ss(0.02, 0.98, localT) * flapVis;
-
-  vec3 col = slab;
-  if (!hingedTop && localT > 0.02 && localT < 0.98) {
-    float foldSh = mix(0.24, 1.0, absC);
-    vec3 movingCol = mix(front, back, step(0.5, flipPhase)) * foldSh;
-    movingCol += rHue * (0.28 + 0.45 * flapVis) * (0.4 + 0.6 * sin(theta));
-    col = mix(slab, movingCol, inFlap);
-  }
-
-  // Sharp driver nameplate stripe & mechanical edge shadow
-  vec2 ed = min(f, 1.0 - f) / max(tp, vec2(1e-4));
-  float border = ss(0.2, 1.4, min(ed.x, ed.y) - 0.2);
-  float midSlit = ss(0.2, 1.0, abs(f.y - 0.5) * (rows / max(uRes.y, 1.0) * 420.0 + 1.0));
-  float borderWeight = 1.0 - smoothstep(0.75, 1.0, p);
-  col *= mix(1.0, mix(0.14, 1.0, border), borderWeight);
-  col *= mix(1.0, mix(0.55, 1.0, midSlit), borderWeight);
-
-  // Crisp bottom stripe inside flapping slats carrying 6 driver colors
-  float stripe = ss(0.08, 0.14, f.y) * (1.0 - ss(0.20, 0.26, f.y)) * (1.0 - ss(0.70, 0.98, p));
   float flapPulse = clamp(uBeat.z, 0.0, 1.0);
-  float flapPan = clamp(uBeatMeta.y * 0.5 + 0.5, 0.05, 0.95);
-  float beatSpot = exp(-sq((uv.x - flapPan) * 2.5));
-  col += rHue * stripe * (0.14 + 0.36 * flapPulse * beatSpot);
-  col += vec3(1.18, 0.86, 0.38) * flapVis * 0.22 * borderWeight;
+  float sweepA = sin(uTime * 0.38 * holdSlow + p * 1.4) * 0.22 + (uPtr.x - 0.5) * 0.18;
+  float sweepB = -sin(uTime * 0.31 * holdSlow + 1.1) * 0.20 + (uPtr.x - 0.5) * 0.12;
+  float coneA = exp(-sq((q.x - (uv.y - horizon) * (0.45 + sweepA)) * 3.8)) * smoothstep(horizon - 0.02, horizon + 0.55, uv.y);
+  float coneB = exp(-sq((q.x + (uv.y - horizon) * (0.42 + sweepB)) * 4.2)) * smoothstep(horizon - 0.02, horizon + 0.55, uv.y);
+  skyCol += vec3(0.12, 0.42, 0.58) * (coneA + coneB * 0.8) * (0.14 + 0.10 * flapPulse);
+
+  // Calm dark glass sea surface below the horizon with slow longitudinal swells
+  float wY = max(horizon - uv.y, 0.0);
+  float swellA = vnoise(vec2(q.x * 4.5 + uTime * 0.28 * holdSlow, 2.8 / max(wY + 0.09, 0.09) - uTime * 0.75 * holdSlow));
+  float swellB = vnoise(vec2(q.x * 9.5 - uTime * 0.18 * holdSlow, 5.2 / max(wY + 0.10, 0.10) - uTime * 1.15 * holdSlow));
+  float ripple = clamp(swellA * 0.65 + swellB * 0.35, 0.0, 1.0);
+  vec3 seaCol = mix(vec3(0.007, 0.020, 0.048), vec3(0.024, 0.105, 0.165), ripple * exp(-wY * 3.8));
+  float specTrack = exp(-sq(q.x * 3.2)) * exp(-wY * 6.5) * (0.45 + 0.55 * ss(0.42, 0.92, ripple));
+  seaCol += vec3(0.28, 0.72, 0.84) * specTrack * 0.36;
+
+  vec3 col = mix(seaCol, skyCol, ss(horizon - 0.006, horizon + 0.006, uv.y));
+
+  // Quiet center typography + marquee trough so floating driver chips read effortlessly
+  float stageQuiet = exp(-sq((uv.y - 0.50) * 3.8)) * exp(-sq((uv.x - 0.50) * 1.35));
+  col *= 1.0 - 0.40 * stageQuiet;
+
+  float vig = ss(0.40, 1.18, length((uv - 0.5) * vec2(asp * 0.86, 1.06)));
+  col *= 1.0 - 0.44 * vig;
 
   float clickWave = uClickPulse * exp(-sq((length((uv - uClickUv) * vec2(asp, 1.0)) - 0.65 * (1.0 - uClickPulse)) * 16.0));
   col += vec3(0.45, 0.92, 1.05) * clickWave * 0.42;
