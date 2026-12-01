@@ -252,6 +252,7 @@ export interface IntroPrologueCallbacks {
 export interface IntroPrologueSnapshot {
   active: boolean;
   visible: boolean;
+  awaitingGesture: boolean;
   elapsed: number;
   duration: number;
   canonicalT: number;
@@ -276,6 +277,8 @@ export class IntroPrologue {
   private readonly eyebrowEl: HTMLDivElement;
   private readonly skipButton: HTMLButtonElement;
   private readonly soundPill: HTMLButtonElement;
+  private readonly gateEl: HTMLDivElement;
+  private readonly launchButton: HTMLButtonElement;
   private readonly stageEl: HTMLDivElement;
   private readonly act2StampEl: HTMLDivElement;
   private readonly slotAEl: HTMLDivElement;
@@ -289,6 +292,7 @@ export class IntroPrologue {
 
   private readonly reducedMotionMedia: MediaQueryList;
   private activeValue = false;
+  private awaitingGestureValue = false;
   private elapsed = 0;
   private duration = INTRO_CANONICAL_DUR;
   private wallTime = 0;
@@ -455,7 +459,48 @@ export class IntroPrologue {
     this.progressFill.className = 'intro-progress-fill';
     progressTrack.appendChild(this.progressFill);
 
-    this.root.append(topbar, this.stageEl, bottombar, progressTrack);
+    this.gateEl = document.createElement('div');
+    this.gateEl.className = 'intro-gate';
+
+    const gateKicker = document.createElement('div');
+    gateKicker.className = 'intro-gate-kicker';
+    gateKicker.textContent = 'WORLD HYDRO LEAGUE // 2026 PROLOGUE';
+
+    const gateTitle = document.createElement('h1');
+    gateTitle.className = 'intro-gate-title';
+    gateTitle.textContent = '跑分已死，下海决胜';
+
+    const gateSub = document.createElement('p');
+    gateSub.className = 'intro-gate-sub';
+    gateSub.textContent = '六大顶流断网下海 · 30s 48kHz 声画序幕';
+
+    this.launchButton = document.createElement('button');
+    this.launchButton.type = 'button';
+    this.launchButton.className = 'intro-launch-btn';
+    this.launchButton.setAttribute('aria-label', '开启有声开场序幕');
+    const playIcon = document.createElement('span');
+    playIcon.className = 'intro-launch-icon';
+    playIcon.textContent = '▶';
+    const playLabel = document.createElement('span');
+    playLabel.className = 'intro-launch-label';
+    playLabel.textContent = '开启有声序幕';
+    const playBadge = document.createElement('span');
+    playBadge.className = 'intro-launch-badge';
+    playBadge.textContent = '48kHz 声场';
+    this.launchButton.append(playIcon, playLabel, playBadge);
+    this.launchButton.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.launchButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.launchFromGesture();
+    });
+
+    const gateHint = document.createElement('div');
+    gateHint.className = 'intro-gate-hint';
+    gateHint.textContent = '点击屏幕或按 Enter / Space 启幕 · 开启声音体验更佳';
+
+    this.gateEl.append(gateKicker, gateTitle, gateSub, this.launchButton, gateHint);
+
+    this.root.append(topbar, this.stageEl, this.gateEl, bottombar, progressTrack);
     parent.appendChild(this.root);
 
     this.bindInteractions();
@@ -474,6 +519,7 @@ export class IntroPrologue {
     audioCtx?: AudioContext | null,
     audioDest?: AudioNode | null,
     renderer?: THREE.WebGLRenderer,
+    requireGesture = false,
   ): void {
     this.clearExitState();
     this.duration = Math.max(
@@ -481,6 +527,7 @@ export class IntroPrologue {
       durationOverride ?? (this.reducedMotionMedia.matches ? INTRO_REDUCED_DUR : INTRO_CANONICAL_DUR),
     );
     this.activeValue = true;
+    this.awaitingGestureValue = Boolean(requireGesture);
     this.elapsed = 0;
     this.wallTime = 0;
     this.canonicalT = 0;
@@ -506,6 +553,7 @@ export class IntroPrologue {
 
     this.root.setAttribute('aria-hidden', 'false');
     this.root.classList.add('is-visible');
+    this.root.classList.toggle('is-gated', this.awaitingGestureValue);
     this.root.classList.remove('is-holding', 'is-finishing');
     this.resetIdleCursor();
 
@@ -514,8 +562,36 @@ export class IntroPrologue {
       this.pass.warmAct(renderer, 1);
     }
 
-    this.audioAttached = this.audio.start(audioCtx ?? null, audioDest ?? null, this.duration);
+    if (this.awaitingGestureValue) {
+      this.audioAttached = false;
+      this.audio.stop(0.06);
+    } else {
+      this.audioAttached = this.audio.start(audioCtx ?? null, audioDest ?? null, this.duration);
+    }
     this.evaluateFrame(0, false);
+  }
+
+  launchFromGesture(): boolean {
+    if (!this.activeValue || !this.awaitingGestureValue) return false;
+    this.callbacks.onUnlockAudioRequest();
+    this.awaitingGestureValue = false;
+    this.elapsed = 0;
+    this.pointerDown = false;
+    this.holding = false;
+    this.root.classList.remove('is-gated', 'is-holding');
+    this.gateEl.classList.remove('is-on');
+
+    if (!this.audioAttached && this.callbacks.getUnlockedAudio) {
+      const { ctx, dest } = this.callbacks.getUnlockedAudio();
+      if (ctx && dest && ctx.state === 'running') {
+        this.audioAttached = this.audio.start(ctx, dest, this.duration);
+      }
+    }
+    if (this.audioAttached) {
+      this.audio.playInteractPing(0.5, 0.5, 1);
+    }
+    this.evaluateFrame(0, false);
+    return true;
   }
 
   attachUnlockedAudio(ctx: AudioContext | null, dest: AudioNode | null): void {
@@ -528,6 +604,9 @@ export class IntroPrologue {
 
   seek(sec: number, lowSpec = false): number {
     if (!this.activeValue) return 0;
+    this.awaitingGestureValue = false;
+    this.root.classList.remove('is-gated');
+    this.gateEl.classList.remove('is-on');
     const clamped = Math.max(0, Math.min(this.duration - 0.02, sec));
     this.elapsed = clamped;
     this.pointerDown = false;
@@ -544,6 +623,14 @@ export class IntroPrologue {
     if (!this.activeValue) return;
     const safeDt = Math.max(0, Math.min(0.05, dt));
     this.wallTime += safeDt;
+
+    if (this.awaitingGestureValue) {
+      const ptrLerp = 1 - Math.exp(-safeDt * 5.0);
+      this.ptrX += (this.targetPtrX - this.ptrX) * ptrLerp;
+      this.ptrY += (this.targetPtrY - this.ptrY) * ptrLerp;
+      this.evaluateFrame(0, lowSpec, renderer);
+      return;
+    }
 
     if (this.pointerDown && !this.holding && this.actIndex <= 4 && performance.now() - this.downAt >= 180) {
       this.holding = true;
@@ -609,9 +696,11 @@ export class IntroPrologue {
   stopSilent(): void {
     if (!this.activeValue && !this.root.classList.contains('is-exiting')) return;
     this.activeValue = false;
+    this.awaitingGestureValue = false;
     this.clearIdleCursor();
     this.clearExitState();
-    this.root.classList.remove('is-visible', 'is-holding', 'is-finishing');
+    this.gateEl.classList.remove('is-on');
+    this.root.classList.remove('is-visible', 'is-holding', 'is-finishing', 'is-gated');
     this.root.setAttribute('aria-hidden', 'true');
     this.audio.stop(0.15);
     this.pass.setState({
@@ -653,6 +742,7 @@ export class IntroPrologue {
     return {
       active: this.activeValue,
       visible: this.root.classList.contains('is-visible'),
+      awaitingGesture: this.awaitingGestureValue,
       elapsed: this.elapsed,
       duration: this.duration,
       canonicalT: this.canonicalT,
@@ -676,11 +766,13 @@ export class IntroPrologue {
   private finish(skipped: boolean): void {
     if (!this.activeValue) return;
     this.activeValue = false;
+    this.awaitingGestureValue = false;
     this.pointerDown = false;
     this.holding = false;
     this.clearIdleCursor();
     this.clearExitState();
-    this.root.classList.remove('is-visible', 'is-holding');
+    this.gateEl.classList.remove('is-on');
+    this.root.classList.remove('is-visible', 'is-holding', 'is-gated');
     this.root.classList.add('is-exiting');
     this.root.setAttribute('aria-hidden', 'true');
     this.exitTimer = window.setTimeout(() => {
@@ -720,6 +812,59 @@ export class IntroPrologue {
   }
 
   private evaluateFrame(elapsedSec: number, lowSpec: boolean, renderer?: THREE.WebGLRenderer): void {
+    if (this.awaitingGestureValue) {
+      this.canonicalT = 0;
+      this.actIndex = 1;
+      this.shaderAct = 0;
+      this.liveAlphaValue = 0;
+      this.slitHoldValue = false;
+      const reduced = this.reducedMotionMedia.matches;
+      this.pass.setState({
+        active: true,
+        act: 0,
+        actP: 0.08,
+        nextBlend: 0,
+        enterBlend: 0,
+        time: this.wallTime,
+        canonicalT: 0,
+        hold: 0.25,
+        slitHold: 0,
+        liveAlpha: 0,
+        toneMix: 0,
+        ptrX: this.ptrX,
+        ptrY: 1 - this.ptrY,
+        clickU: 0.5,
+        clickV: 0.5,
+        clickPulse: 0,
+        lowSpec: lowSpec || reduced,
+        exposure: 0.96,
+        halation: 0.14,
+        ca: reduced ? 0 : 0.002,
+        grain: 0.012,
+        beat: [0.15, 1, 0, 0],
+        beatMeta: [0, 0, 0.7, 0.12],
+      });
+      this.stageEl.dataset.layout = 'center';
+      this.stageEl.dataset.mode = 'pair';
+      this.stageEl.classList.remove('is-silent');
+      this.root.classList.remove('is-finishing');
+      this.gateEl.classList.add('is-on');
+      this.eyebrowEl.classList.remove('is-on');
+      this.act2StampEl.classList.add('is-empty');
+      this.act2StampEl.classList.remove('is-shown', 'is-leaving');
+      this.marqueeEl.classList.add('is-empty');
+      this.marqueeEl.classList.remove('is-shown', 'is-leaving');
+      this.renderSlot(this.slotAEl, null, 0, 'a');
+      this.renderSlot(this.slotBEl, null, 0, 'b');
+      this.counterEl.classList.remove('is-on', 'is-tick');
+      this.whisperEl.classList.remove('is-on');
+      this.soundPill.classList.remove('is-on');
+      this.skipButton.classList.add('is-on');
+      this.progressFill.style.width = '0.00%';
+      return;
+    }
+
+    this.gateEl.classList.remove('is-on');
     const u = clamp01(elapsedSec / Math.max(0.2, this.duration));
     const t = u * INTRO_CANONICAL_DUR;
     const act = this.findAct(t);
@@ -930,7 +1075,7 @@ export class IntroPrologue {
     }
     this.whisperEl.classList.toggle('is-on', showWhisper);
 
-    this.skipButton.classList.toggle('is-on', t >= 0.55 && t < 29.3);
+    this.skipButton.classList.toggle('is-on', t < 29.3);
     this.progressFill.style.width = `${(u * 100).toFixed(2)}%`;
     this.syncAudioPill();
   }
@@ -1046,11 +1191,20 @@ export class IntroPrologue {
     this.root.addEventListener('pointerdown', (event) => {
       if (!this.activeValue) return;
       this.resetIdleCursor();
-      this.callbacks.onUnlockAudioRequest();
-      this.syncAudioPill();
-      if (event.target instanceof Element && (event.target.closest('.intro-skip-btn') || event.target.closest('.intro-sound-pill'))) {
+      if (
+        event.target instanceof Element &&
+        (event.target.closest('.intro-skip-btn') ||
+          event.target.closest('.intro-sound-pill') ||
+          event.target.closest('.intro-launch-btn'))
+      ) {
         return;
       }
+      if (this.awaitingGestureValue) {
+        this.launchFromGesture();
+        return;
+      }
+      this.callbacks.onUnlockAudioRequest();
+      this.syncAudioPill();
       this.pointerDown = true;
       this.downAt = performance.now();
       this.downX = event.clientX;
@@ -1087,6 +1241,11 @@ export class IntroPrologue {
 
     window.addEventListener('keydown', (event) => {
       if (!this.activeValue) return;
+      if (this.awaitingGestureValue && (event.code === 'Enter' || event.code === 'Space')) {
+        event.preventDefault();
+        this.launchFromGesture();
+        return;
+      }
       this.callbacks.onUnlockAudioRequest();
       if (event.code === 'Escape') {
         event.preventDefault();

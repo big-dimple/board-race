@@ -71,5 +71,15 @@
 - **手机竖屏「撞柱 · 身残志坚」主体视觉升级（[hud.css](../src/hud/hud.css)）**：移除此前被压在底部安全区里、仅 `40px` 高的小号单行缩略卡，改为锚定于 `--portrait-control-bottom + --portrait-action-height` 正上方中区开阔海面的**两行大片毛笔标题卡**（`clamp(44px, 12.2vw, 60px)`、`[命硬]` 印章同步等比放大，避让左上角排名塔/电台与底部触控圆键，保持零遮挡与零溢出）。
 - **验证收口**：修改全部完成后通过 `npx tsc --noEmit && npm run build`（`589ms`）、`npm run verify:smoke`（双端均过）及 `npm run verify:portrait`（`320x568` / `360x640` / `390x844` / `430x932` / `390x844-real-start` 全部 5/5 通过）；并在 Windows Edge NVIDIA GeForce GTX 1050 Ti Direct3D 11 实机抓图目检通过（`1440×900` Act 2、`390×844` Act 2/3B/身残志坚、`320×568` 身残志坚、`844×390` Act 2），0 `pageerror` / 0 `console.error` / 0 序幕着色器告警。
 
+## 开场手势启幕门禁（杜绝首屏无声哑巴播放）
+- **交互式手势门禁（[introPrologue.ts](../src/hud/introPrologue.ts)、[introPrologue.css](../src/hud/introPrologue.css)、[main.ts](../src/main.ts)）**：
+  - 真实首屏访问（`!HARNESS && !audio.isAudioUnlocked()`）启动开场序幕时传入 `requireGesture = true`：序幕时间轴冻结在 `t = 0`（不偷跑、不提前放音），居中呈现呼吸态暗场计时圆盘背景与视觉引导页 **`▶ 开启有声序幕 · 48kHz 声场`**（`.intro-gate` / `.intro-launch-btn`），同时保持顶栏 `.intro-topbar`（`z-index: 5`）右上角 `跳过序幕 ›` 随时可一键直达选角/大厅；
+  - 玩家点击按钮、轻触屏幕或按下 `Enter` / `Space` 后同步触发 `audio.resume()`（含 `AudioContext.statechange` 异步就绪兜底监听），立即绑定 48 kHz 过程式声场并释放时间轴开播第 1 幕；
+  - 大厅/选角页主动点击「重播序幕」时先恢复音频上下文再以 `requireGesture = false` 零二次确认立即有声开播。
+- **验证收口**：
+  - [`src/main.ts`](../src/main.ts) `introPrologueCase` 与 [`harness/screenshot.mjs`](../harness/screenshot.mjs) 新增门禁冻结/手势启幕契约断言；
+  - 修改全部完成后通过 `npx tsc --noEmit && npm run build`（`542ms`）、`npm run verify:smoke`（双端均过）、`npm run verify:audio`、`npm run verify:portrait`（5/5）及 `node harness/kickstart.mjs`（14/14）；
+  - Windows Edge Direct3D 11 真实无 `?harness` 加载（`1440×900` / `390×844` / `844×390`）实测：未点击前进度严格锁定 `0%`、点击 `开启有声序幕` 后声场一次解锁（`soundPillOn: 0`）并推进正片，0 `pageerror` / 0 告警。
+
 ## 遗留风险与唯一后续
 - 浏览器自动化仍基于 WSL Chromium/SwiftShader 与 Windows Edge 桌面硬件 GPU，**实体手机（OnePlus 15 Chrome / iOS Safari）实机帧率、安全区与长时发热**待实机线上回归确认。

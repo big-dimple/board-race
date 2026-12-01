@@ -74,6 +74,8 @@ body.intro-idle .intro-prologue {
 }
 
 .intro-topbar {
+  position: relative;
+  z-index: 5;
   width: min(1160px, 100%);
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -789,6 +791,155 @@ body.intro-idle .intro-prologue {
   box-shadow: 0 0 10px rgba(45, 228, 224, 0.65);
 }
 
+/* --- Pre-Launch Gesture Gate (synchronous WebAudio unlock curtain) --- */
+.intro-gate {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px 20px;
+  text-align: center;
+  opacity: 0;
+  filter: blur(6px);
+  transform: scale(1.03);
+  pointer-events: none;
+  transition:
+    opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.44s ease,
+    transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.intro-gate.is-on {
+  opacity: 1;
+  filter: blur(0px);
+  transform: scale(1);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.intro-gate-kicker {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: clamp(10.5px, 1.15vw, 12.5px);
+  font-weight: 800;
+  letter-spacing: 0.28em;
+  color: rgba(45, 228, 224, 0.9);
+  text-shadow: 0 2px 14px rgba(2, 8, 22, 0.96);
+}
+
+.intro-gate-title {
+  margin: 0;
+  font-size: clamp(28px, 4.2vw, 52px);
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+  text-shadow:
+    0 0 34px rgba(45, 228, 224, 0.42),
+    0 4px 26px rgba(2, 8, 22, 0.98);
+}
+
+.intro-gate-sub {
+  margin: 0 0 8px;
+  font-size: clamp(13px, 1.45vw, 17px);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: rgba(218, 240, 255, 0.86);
+  text-shadow: 0 2px 14px rgba(2, 8, 22, 0.96);
+}
+
+@keyframes introGatePulse {
+  0%, 100% {
+    opacity: 0.48;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.06);
+  }
+}
+
+.intro-launch-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: min(296px, 84vw);
+  min-height: 56px;
+  padding: 13px 26px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(45, 228, 224, 0.78);
+  background: linear-gradient(135deg, rgba(12, 34, 68, 0.92) 0%, rgba(6, 18, 40, 0.96) 100%);
+  color: #ffffff;
+  font-family: 'Bahnschrift', 'DIN Alternate', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: clamp(16px, 1.7vw, 19px);
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.62),
+    0 0 28px rgba(45, 228, 224, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.intro-launch-btn::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: inherit;
+  border: 1px solid rgba(255, 212, 112, 0.38);
+  pointer-events: none;
+  animation: introGatePulse 2.4s ease-in-out infinite;
+}
+
+.intro-launch-btn:hover,
+.intro-launch-btn:focus-visible {
+  transform: translateY(-2px) scale(1.03);
+  border-color: var(--intro-gold);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.68),
+    0 0 36px rgba(255, 212, 112, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  outline: none;
+}
+
+.intro-launch-btn:active {
+  transform: scale(0.97);
+}
+
+.intro-launch-icon {
+  font-size: 14px;
+  color: var(--intro-accent);
+  text-shadow: 0 0 12px rgba(45, 228, 224, 0.8);
+}
+
+.intro-launch-badge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 212, 112, 0.16);
+  border: 1px solid rgba(255, 212, 112, 0.48);
+  color: #ffe28a;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.intro-gate-hint {
+  margin-top: 4px;
+  font-size: clamp(11px, 1.05vw, 12.5px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(206, 232, 252, 0.72);
+  text-shadow: 0 2px 12px rgba(2, 8, 22, 0.94);
+}
+
 /* Portrait phone layout */
 @media (max-width: 640px) {
   .intro-topbar {
@@ -910,6 +1061,22 @@ body.intro-idle .intro-prologue {
   .intro-whisper {
     font-size: 10.5px;
   }
+  .intro-gate {
+    gap: 8px;
+    padding: 16px;
+  }
+  .intro-gate-title {
+    font-size: clamp(22px, 7vh, 34px);
+  }
+  .intro-gate-sub {
+    margin-bottom: 2px;
+    font-size: 12px;
+  }
+  .intro-launch-btn {
+    min-height: 46px;
+    padding: 10px 22px;
+    font-size: 15px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -921,7 +1088,12 @@ body.intro-idle .intro-prologue {
     filter: none !important;
     transition: opacity 0.35s ease !important;
   }
-  .intro-prologue.is-exiting {
+  .intro-prologue.is-exiting,
+  .intro-gate {
     filter: none;
+    transform: none;
+  }
+  .intro-launch-btn::before {
+    animation: none;
   }
 }

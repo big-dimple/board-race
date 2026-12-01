@@ -480,7 +480,10 @@ const driverSelect = new DriverSelect(
   (nx, ny) => {
     if (!HARNESS && race.phase === 'ready') cameraRig.setReadyPointer(nx, ny);
   },
-  () => startIntroPrologue('independent'),
+  () => {
+    audio.resume();
+    startIntroPrologue('independent', undefined, false);
+  },
 );
 immersive.onReadyAvailability((available) => driverSelect.setFullscreenAvailable(available));
 const openingShowcase = new OpeningShowcase(hudLayer, stage.camera, stage.renderer.domElement, boats, roster);
@@ -610,7 +613,16 @@ const introPrologue = new IntroPrologue(hudLayer, introProloguePass, introProlog
   onComplete: (skipped) => finishIntroPrologue(skipped),
   onUnlockAudioRequest: () => {
     audio.resume();
-    introPrologue.attachUnlockedAudio(audio.getAudioContext(), audio.getPrologueDestination());
+    const actx = audio.getAudioContext();
+    introPrologue.attachUnlockedAudio(actx, audio.getPrologueDestination());
+    if (actx && actx.state !== 'running') {
+      const onRunning = () => {
+        if (actx.state !== 'running') return;
+        actx.removeEventListener('statechange', onRunning);
+        introPrologue.attachUnlockedAudio(actx, audio.getPrologueDestination());
+      };
+      actx.addEventListener('statechange', onRunning);
+    }
   },
   isAudioUnlocked: () => audio.isAudioUnlocked(),
   isAudioMuted: () => audio.isMutedOrSilent(),
@@ -675,7 +687,8 @@ const teamExperience = new TeamExperience(hudLayer, {
     immersive.requestGo();
   },
   onReplayIntro: () => {
-    startIntroPrologue('front-door');
+    audio.resume();
+    startIntroPrologue('front-door', undefined, false);
   },
 });
 teamExperience.setSavedStage(teamSave.stage, teamSave.completed, teamSave.tutorialCompleted);
@@ -1080,7 +1093,11 @@ function syncDrivingCoachUi(): void {
   }
 }
 
-function startIntroPrologue(target: 'front-door' | 'independent' = 'front-door', durationOverride?: number): void {
+function startIntroPrologue(
+  target: 'front-door' | 'independent' = 'front-door',
+  durationOverride?: number,
+  requireGesture = false,
+): void {
   if (race.phase !== 'ready' || freshStartPending) return;
   introReturnTarget = target;
   audio.setPrologueIsolated(true);
@@ -1095,8 +1112,9 @@ function startIntroPrologue(target: 'front-door' | 'independent' = 'front-door',
     audio.getAudioContext(),
     audio.getPrologueDestination(),
     stage.renderer,
+    requireGesture,
   );
-  trackGameEvent('intro_prologue_start', { target });
+  trackGameEvent('intro_prologue_start', { target, requireGesture });
 }
 
 function finishIntroPrologue(skipped: boolean): void {
@@ -2209,7 +2227,8 @@ if (HARNESS || mobileInput.enabled) {
   enterFrontDoor();
 }
 if (shouldAutoPlayIntro) {
-  startIntroPrologue(mobileInput.enabled ? 'independent' : 'front-door');
+  const requireGesture = !HARNESS && !audio.isAudioUnlocked();
+  startIntroPrologue(mobileInput.enabled ? 'independent' : 'front-door', undefined, requireGesture);
 }
 
 // ------------------------------------------------------------------- step
@@ -4259,7 +4278,7 @@ interface Harness {
   missileBlastCase(): Record<string, unknown>;
   stallJournalCase(): Record<string, unknown>;
   introState(): Record<string, unknown>;
-  startIntro(duration?: number, target?: 'front-door' | 'independent'): void;
+  startIntro(duration?: number, target?: 'front-door' | 'independent', requireGesture?: boolean): void;
   seekIntro(sec: number): number;
   skipIntro(): void;
   introPrologueCase(): Record<string, unknown>;
@@ -7849,7 +7868,14 @@ function runIntroPrologueCase(): Record<string, unknown> {
   const prevAppMode = appMode;
   appMode = 'independent';
   resetRace();
-  startIntroPrologue('independent', 30.0);
+  startIntroPrologue('independent', 30.0, true);
+  for (let i = 0; i < 10; i++) step(1 / 60, worldTime, false);
+  const preSnap = introPrologue.snapshot();
+  const gatedBeforeLaunch = { awaitingGesture: preSnap.awaitingGesture, elapsed: preSnap.elapsed };
+  introPrologue.launchFromGesture();
+  for (let i = 0; i < 6; i++) step(1 / 60, worldTime, false);
+  const postSnap = introPrologue.snapshot();
+  const afterGestureLaunch = { awaitingGesture: postSnap.awaitingGesture, elapsedGt0: postSnap.elapsed > 0 };
   const snaps: Array<Record<string, unknown>> = [];
   for (const t of [1.8, 9.8, 18.2, 22.8, 26.1, 28.0]) {
     introPrologue.seek(t, stage.quality.mode === 'performance');
@@ -7899,7 +7925,7 @@ function runIntroPrologueCase(): Record<string, unknown> {
   };
   appMode = prevAppMode;
   resetRace();
-  return { snaps, afterComplete, afterSkip };
+  return { gatedBeforeLaunch, afterGestureLaunch, snaps, afterComplete, afterSkip };
 }
 
 function runMissileBlastCase(): Record<string, unknown> {
@@ -8113,7 +8139,7 @@ if (HARNESS) {
     qualityGovernorCase: runQualityGovernorCase,
     stallJournalCase: runStallJournalCase,
     introState: () => ({ ...introPrologue.snapshot() }),
-    startIntro: (duration, target = 'independent') => startIntroPrologue(target, duration),
+    startIntro: (duration, target = 'independent', requireGesture = false) => startIntroPrologue(target, duration, requireGesture),
     seekIntro: (sec) => {
       const clamped = introPrologue.seek(sec, stage.quality.mode === 'performance');
       if (introPrologue.needsLiveScene) {

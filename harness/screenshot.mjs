@@ -583,6 +583,8 @@ async function verifyMode(browser, mobile) {
   }
 
   const introCase = await page.evaluate(() => window.__harness.introPrologueCase());
+  assert.deepEqual(introCase.gatedBeforeLaunch, { awaitingGesture: true, elapsed: 0 }, `${label}: intro auto-advanced without user gesture`);
+  assert.deepEqual(introCase.afterGestureLaunch, { awaitingGesture: false, elapsedGt0: true }, `${label}: intro failed to launch from user gesture`);
   assert.equal(introCase.snaps.length, 6, `${label}: expected 6 intro snaps`);
   assert.deepEqual(
     introCase.snaps.map((s) => s.actIndex),
