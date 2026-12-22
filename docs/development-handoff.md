@@ -1,11 +1,11 @@
 # Board Race 开发交接
 
-- **当前工作包**: 落水镜头让出恢复路线（分支 `devin/ten-06-board-race`，基线 `20fa115`，未推送）
-  - 改动：[`chaseCamera.ts`](../src/game/chaseCamera.ts) 赛中落水由半屏入水改为画面下缘短促涌水，
-    [`main.ts`](../src/main.ts) 单人与双打两席把 `lensDist` 传给弯月面。物理、输入、判定未改。
-  - 实测（GTX 1050 Ti，1440×900）：第 1、4 飞落水后机位低于 1.5 m 的帧数 38 / 37 -> 0；双打两席 37 -> 0；
-    单人船迹与改前逐位一致；正常入口键盘实玩一飞、第一人称落水均无 `pageerror`。
-  - pending：`verify:smoke`、`verify:team`、`verify:portrait`，手机横竖屏与夜间落水截图，实体手机。
+- **当前工作包**: 双打尾随艇不再挡住本席（分支 `devin/ten-06b-duo-occlusion`，基线 `3bceb14`，未推送）
+  - 改动：新增 [`viewGhost.ts`](../src/cel/viewGhost.ts)，船体、车手、描边材质接入，[`main.ts`](../src/main.ts)
+    在左右席各自渲染前应用。AI、碰撞、输入、镜头位置未改。
+  - 实测（GTX 1050 Ti，1440×900，同轨迹）：触水前约 1.5 秒至后 2 秒按 20 Hz 采样，遮挡左席 4 -> 0、右席 15 -> 0；第一人称同帧开关差异 0 像素；
+    实时分屏 rAF 中位 16.7 ms 不变。
+  - pending：`verify:smoke`、`verify:team`、`verify:rider`，夜间与手柄双打。单人追拍没有接入。
   - 下一步：收口人补跑 pending 后决定是否合入 `main`。
 - **上一工作包**: 30 秒六幕玩梗开场序幕，记录见下。
 

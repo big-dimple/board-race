@@ -43,6 +43,7 @@ import { createPostPipeline } from './cel/postPipeline';
 import { TransitionDirector } from './cel/transitions';
 import { HdrCelebrationSystem } from './cel/hdrCelebration';
 import { CinemaTypography } from './cel/cinemaTypography';
+import { ViewGhosts, clearViewGhosts } from './cel/viewGhost';
 import { SplitScreenRenderer } from './core/splitScreenRenderer';
 import { Boat } from './game/boat';
 import { JetTrailSystem } from './game/jetTrail';
@@ -364,6 +365,8 @@ const TEAM_CAMERA_TUNING = {
 } as const;
 const teamLeftCameraRig = new CameraRig(teamLeftCamera, TEAM_CAMERA_TUNING);
 const teamRightCameraRig = new CameraRig(teamRightCamera, TEAM_CAMERA_TUNING);
+/** Each seat thins only the boats sitting inside its own chase boom. */
+const duoViewGhosts = [new ViewGhosts(), new ViewGhosts()] as const;
 const cameraForwardScratch = new THREE.Vector3();
 /** A seat's audio listener follows whatever that seat's camera is showing. */
 function feedAudioListener(seat: 0 | 1, camera: THREE.Camera): void {
@@ -2052,6 +2055,7 @@ function resetRace(): void {
   cameraRig.setSubmersionOverride(null);
   teamLeftCameraRig.setSubmersionOverride(null);
   teamRightCameraRig.setSubmersionOverride(null);
+  for (const ghosts of duoViewGhosts) ghosts.reset();
   openingShowcase.stop();
   ocean.setOpeningIntensity(0);
   sky.setOpeningIntensity(0);
@@ -2326,6 +2330,8 @@ function updateRaceCamera(dt: number, t: number, focus = primaryBoat()): void {
       const rightFocus = rightEliminated ? boats[0] : boats[1];
       teamRightCameraRig.update(dt, rightFocus, t);
     }
+    duoViewGhosts[0].update(dt, teamLeftCamera, leftEliminated ? boats[1] : boats[0], boats);
+    duoViewGhosts[1].update(dt, teamRightCamera, rightEliminated ? boats[0] : boats[1], boats);
     feedAudioListener(0, teamLeftCamera);
     feedAudioListener(1, teamRightCamera);
     return;
@@ -4035,6 +4041,7 @@ function renderTeamSplit(): void {
   });
   ocean.update(worldTime, teamLeftCamera.position);
   sky.update(worldTime, teamLeftCamera.position);
+  if (isDuoMode()) duoViewGhosts[0].apply(boats);
   const left = teamLeftPipeline.renderToTexture();
 
   ocean.uniforms.uDepthTex.value = teamRightPrePass.depthTexture;
@@ -4055,7 +4062,9 @@ function renderTeamSplit(): void {
   });
   ocean.update(worldTime, teamRightCamera.position);
   sky.update(worldTime, teamRightCamera.position);
+  if (isDuoMode()) duoViewGhosts[1].apply(boats);
   const right = teamRightPipeline.renderToTexture();
+  clearViewGhosts();
 
   if (transitionDirector.active) {
     const compositeTarget = pipeline.getGradedTarget();

@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { PALETTE } from '../core/palette';
 import { WAVES_GLSL } from '../water/waves';
 import { getSharedToonUniforms } from '../cel/toonMaterial';
+import { withViewGhost } from '../cel/viewGhost';
 
 const suitVertexShader = /* glsl */ `
 attribute vec4 aSurface;
@@ -433,28 +434,28 @@ function buildSharedUniforms(): Record<string, THREE.IUniform> {
 let cachedSuitMat: THREE.ShaderMaterial | null = null;
 export function createRiderSuitMaterial(): THREE.ShaderMaterial {
   if (cachedSuitMat) return cachedSuitMat;
-  cachedSuitMat = new THREE.ShaderMaterial({
+  cachedSuitMat = withViewGhost(new THREE.ShaderMaterial({
     name: 'RiderAnatomicalSuit',
     vertexColors: true,
     toneMapped: false,
     uniforms: buildSharedUniforms(),
     vertexShader: suitVertexShader,
     fragmentShader: suitFragmentShader,
-  });
+  }));
   return cachedSuitMat;
 }
 
 let cachedHelmetShellMat: THREE.ShaderMaterial | null = null;
 export function createRiderHelmetShellMaterial(): THREE.ShaderMaterial {
   if (cachedHelmetShellMat) return cachedHelmetShellMat;
-  cachedHelmetShellMat = new THREE.ShaderMaterial({
+  cachedHelmetShellMat = withViewGhost(new THREE.ShaderMaterial({
     name: 'RiderHelmetShellPBR',
     vertexColors: true,
     toneMapped: false,
     uniforms: buildSharedUniforms(),
     vertexShader: suitVertexShader,
     fragmentShader: suitFragmentShader,
-  });
+  }));
   return cachedHelmetShellMat;
 }
 
@@ -462,7 +463,7 @@ let cachedVisorMat: THREE.ShaderMaterial | null = null;
 export function createRiderVisorMaterial(): THREE.ShaderMaterial {
   if (cachedVisorMat) return cachedVisorMat;
   const shared = getSharedToonUniforms();
-  cachedVisorMat = new THREE.ShaderMaterial({
+  cachedVisorMat = withViewGhost(new THREE.ShaderMaterial({
     name: 'RiderHelmetIridiumVisor',
     vertexColors: true,
     toneMapped: false,
@@ -477,7 +478,7 @@ export function createRiderVisorMaterial(): THREE.ShaderMaterial {
     },
     vertexShader: visorVertexShader,
     fragmentShader: visorFragmentShader,
-  });
+  }));
   void PALETTE;
   return cachedVisorMat;
 }

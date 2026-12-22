@@ -34,6 +34,7 @@ import { PALETTE } from '../core/palette';
 import { waterHeight, waterNormalInto } from '../water/waves';
 import { createToonMaterial } from '../cel/toonMaterial';
 import { addOutline } from '../cel/outline';
+import { withViewGhost } from '../cel/viewGhost';
 import type { DriverHandling } from './racers';
 
 export type BoatSplashVisualCallback = (
@@ -277,7 +278,7 @@ interface ThrustVisual {
 
 function buildThrustVisual(): ThrustVisual {
   const geo = new THREE.ConeGeometry(1, 1, 12, 1, true);
-  const shellMat = new THREE.MeshBasicMaterial({
+  const shellMat = withViewGhost(new THREE.MeshBasicMaterial({
     color: PALETTE.flightDeep,
     transparent: true,
     opacity: 0.34,
@@ -285,35 +286,35 @@ function buildThrustVisual(): ThrustVisual {
     depthWrite: false,
     side: THREE.DoubleSide,
     toneMapped: false,
-  });
-  const outerMat = new THREE.MeshBasicMaterial({
+  }));
+  const outerMat = withViewGhost(new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
     opacity: 0.18,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
-  });
-  const coreMat = new THREE.MeshBasicMaterial({
+  }));
+  const coreMat = withViewGhost(new THREE.MeshBasicMaterial({
     color: PALETTE.foam,
     transparent: true,
     opacity: 0.22,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
-  });
+  }));
   const shell = new THREE.InstancedMesh(geo, shellMat, 4);
   const outer = new THREE.InstancedMesh(geo, outerMat, 5);
   const core = new THREE.InstancedMesh(geo, coreMat, 5);
   const ringGeo = new THREE.TorusGeometry(1, 0.045, 4, 12, Math.PI * 1.18);
-  const ringMat = new THREE.MeshBasicMaterial({
+  const ringMat = withViewGhost(new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
     opacity: 0.52,
     blending: THREE.NormalBlending,
     depthWrite: false,
     toneMapped: false,
-  });
+  }));
   const rings = new THREE.InstancedMesh(ringGeo, ringMat, 12);
   shell.name = 'thrust-shell';
   outer.name = 'thrust-outer';
@@ -968,36 +969,36 @@ function buildBoatVisual(id: number, color: number): {
   const root = new THREE.Group();
   root.name = 'hull';
 
-  const hullMat = createToonMaterial({
+  const hullMat = withViewGhost(createToonMaterial({
     color,
     rimColor: PALETTE.foam,
     rimStrength: 0.95,
     rimThreshold: 0.55,
     specColor: PALETTE.sparkle,
     specThreshold: 0.72,
-  });
+  }));
   // Cockpit tub / seat base / jet mechanics read as a navy mechanical mass,
   // not a black void: PALETTE.ink crushed to a featureless lake under the
   // toon shadow band on phone-sized buffers (the "black butt mass" behind
   // the rider), especially once the steering flaps expose more of it. The
   // lifted shadow floor + stronger rim keep the tub separated from the
   // rider's dark shorts at chase distance.
-  const inkMat = createToonMaterial({ color: 0x323d63, rimColor: PALETTE.foam, rimStrength: 0.95 });
+  const inkMat = withViewGhost(createToonMaterial({ color: 0x323d63, rimColor: PALETTE.foam, rimStrength: 0.95 }));
   inkMat.uniforms.uShadowFloor.value.setHex(0x2e3152, THREE.NoColorSpace);
-  const foamMat = createToonMaterial({
+  const foamMat = withViewGhost(createToonMaterial({
     color: PALETTE.foam,
     rimColor: PALETTE.sparkle,
     rimStrength: 0.6,
     specColor: PALETTE.sparkle,
     specThreshold: 0.6,
-  });
-  const flightMat = createToonMaterial({
+  }));
+  const flightMat = withViewGhost(createToonMaterial({
     color: 0x163b68,
     emissive: PALETTE.flight,
     emissiveIntensity: 0.18,
     rimColor: PALETTE.foam,
     rimStrength: 0.7,
-  });
+  }));
 
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh => {
     const mesh = new THREE.Mesh(geo, mat);
@@ -1095,13 +1096,13 @@ function buildBoatVisual(id: number, color: number): {
     transformedPart(new THREE.TorusGeometry(0.085, 0.018, 8, 16), [0, 1.15, -2.615], [Math.PI / 2, 0, 0], [1, 1, 0.7]),
     transformedPart(new THREE.CylinderGeometry(0.085, 0.085, 0.04, 16), [0, 0.21, -2.72], [Math.PI / 2, 0, 0]),
   ];
-  const reactorMat = createToonMaterial({
+  const reactorMat = withViewGhost(createToonMaterial({
     color: 0x163b68,
     emissive: PALETTE.flight,
     emissiveIntensity: 0.85,
     rimColor: PALETTE.foam,
     rimStrength: 0.6,
-  });
+  }));
   const reactor = add(mergeFlatGeometryParts(reactorParts), reactorMat);
   reactor.name = 'boat-reactor-batch';
   reactor.userData.assetClass = 'anti-grav-reactor-batch';
@@ -1111,13 +1112,13 @@ function buildBoatVisual(id: number, color: number): {
   reactor.userData.noOutline = true;
 
   // racing-number decals on the bow sides (canvas texture; unlit sticker material)
-  const decalMat = new THREE.MeshBasicMaterial({
+  const decalMat = withViewGhost(new THREE.MeshBasicMaterial({
     map: numberDecalTexture(id + 1),
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
-  });
+  }));
   const decalBatch = add(mergeFlatGeometryParts([
     transformedPart(new THREE.PlaneGeometry(0.9, 0.34), [0.55, 0.36, 1.5], [0, Math.PI / 2 - 0.28, 0]),
     transformedPart(new THREE.PlaneGeometry(0.9, 0.34), [-0.55, 0.36, 1.5], [0, -(Math.PI / 2 - 0.28), 0]),

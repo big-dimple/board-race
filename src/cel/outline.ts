@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { PALETTE } from '../core/palette';
 import { LAYER_INK } from '../contracts';
+import { withViewGhost } from './viewGhost';
 
 export interface OutlineOptions { width?: number; color?: number; }
 
@@ -62,7 +63,7 @@ function getOutlineMaterial(width: number, color: number): THREE.ShaderMaterial 
   const key = `${width}|${color}`;
   let mat = materialCache.get(key);
   if (mat === undefined) {
-    mat = new THREE.ShaderMaterial({
+    mat = withViewGhost(new THREE.ShaderMaterial({
       name: 'CelOutline',
       uniforms: {
         uColor: { value: new THREE.Color().setHex(color, THREE.NoColorSpace) },
@@ -78,7 +79,7 @@ function getOutlineMaterial(width: number, color: number): THREE.ShaderMaterial 
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-    });
+    }));
     materialCache.set(key, mat);
   }
   return mat;
