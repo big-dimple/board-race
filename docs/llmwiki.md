@@ -350,6 +350,9 @@
   `Stage.setPresentationRatioOverride(min(devicePixelRatio, 3))` 按屏幕原生密度渲染并
   暂停 governor，退出回放必须清除恢复（resetRace 与 completeHighlightVideo 两条出口），
   回放结束后不得残留高分辨率缓冲。performance 档的比赛渲染上限不受影响。
+- 落水镜头不得遮住恢复路线：触水首帧就能开始漂移蓄力，`ChaseCamera` 的落水涌水只允许爬上画面
+  下缘，机位保持在能读出下一弯的高度，单人与双打各席同一规则。水线位置由机位经 `lensDist` 反推，
+  不靠把机位压进水面。开场破水和 `setSubmersionOverride()` 的半屏水下构图不受此约束。
 - 海面深度纹理、分辨率、天空与海面相机跟随值必须在渲染每一侧前切到该侧相机，不能让
   右侧预通道覆盖左侧已经使用的泡沫 / 深度真相。
 

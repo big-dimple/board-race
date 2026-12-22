@@ -75,6 +75,13 @@ const BLEND_TIME = 0.8; // mode-switch blend duration (s)
 const SHAKE_AMP = 0.35; // meters of positional noise at strength 1
 const SHAKE_W = 88; // ≈ 14 Hz in rad/s
 const SHAKE_DECAY = 5; // /s exponential decay
+// ---- landing surge ----------------------------------------------------------
+// Water climbs the lower edge of the lens while the eye stays high enough to
+// read the next bend: drift charge starts on the contact frame, so the route
+// must never disappear behind the splash. Waterlines are in half-frames below
+// the screen centre (1 = bottom edge).
+const SURGE_LINE_HIDDEN = 1.25;
+const LENS_DIST_DEFAULT = 1.25; // m, glass plane used by authored submersion shots
 const CAMERA_IMPACT_STORAGE_KEY = 'board-race.camera-impact.v1';
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
@@ -155,7 +162,9 @@ export class CameraRig {
   private diveDuration = 0;
   private diveHang = 0;
   private divePeakSubmersion = 0;
-  private diveEyeClearance = 0.14;
+  private diveEyeScale = 1; // eye height during the surge, as a fraction of chaseUp
+  private diveWaterline = SURGE_LINE_HIDDEN;
+  private _lensDist = LENS_DIST_DEFAULT;
   private diveWetDuration = 0;
   private diveWetHandedOff = false;
   private submersionOverride: number | null = null;
@@ -214,6 +223,11 @@ export class CameraRig {
     return this._wetElapsed;
   }
 
+  /** Distance of the virtual glass the waterline is drawn on. */
+  get lensDist(): number {
+    return this._lensDist;
+  }
+
   get povMode(): CameraPovMode {
     return this._povMode;
   }
@@ -245,20 +259,22 @@ export class CameraRig {
       return;
     }
     if (fromFlight || impact >= 10) {
-      this.diveDuration = 1.15;
-      this.diveHang = 0.36;
+      this.diveDuration = 0.56;
+      this.diveHang = 0.12;
       this.diveElapsed = 0;
-      this.divePeakSubmersion = 0.92;
-      this.diveEyeClearance = 0.14;
-      this.diveWetDuration = 1.4;
+      this.divePeakSubmersion = 0.42;
+      this.diveEyeScale = 0.52;
+      this.diveWaterline = 0.5;
+      this.diveWetDuration = 1;
       this.diveWetHandedOff = false;
     } else if (impact >= 6.5) {
-      this.diveDuration = 0.65;
-      this.diveHang = 0.16;
+      this.diveDuration = 0.4;
+      this.diveHang = 0.06;
       this.diveElapsed = 0;
-      this.divePeakSubmersion = 0.52;
-      this.diveEyeClearance = 0.34;
-      this.diveWetDuration = 0.9;
+      this.divePeakSubmersion = 0.3;
+      this.diveEyeScale = 0.72;
+      this.diveWaterline = 0.74;
+      this.diveWetDuration = 0.7;
       this.diveWetHandedOff = false;
     }
   }
@@ -965,7 +981,7 @@ export class CameraRig {
       : 0;
 
     if (diveEnv > 0.001) {
-      const diveEyeY = localWaveY + this.diveEyeClearance;
+      const diveEyeY = localWaveY + this.chaseUp * this.diveEyeScale;
       if (diveEyeY < fp.y) {
         fp.y += (diveEyeY - fp.y) * diveEnv;
       }
@@ -1005,6 +1021,16 @@ export class CameraRig {
     vx /= vlen;
     vy /= vlen;
     vz /= vlen;
+    this._lensDist = LENS_DIST_DEFAULT;
+    if (diveEnv > 0.001 && this.submersionOverride === null) {
+      // Place the glass so the live wave crosses the frame at the authored
+      // line. The second pass samples the swell at the glass itself.
+      const line = SURGE_LINE_HIDDEN + (this.diveWaterline - SURGE_LINE_HIDDEN) * diveEnv;
+      const drop = line * Math.tan(fov * Math.PI / 360) * Math.hypot(vx, vz) - vy;
+      let glass = (fp.y - localWaveY) / drop;
+      glass = (fp.y - waterHeight(fp.x + vx * glass, fp.z + vz * glass, t)) / drop;
+      this._lensDist = clamp(glass, 0.5, 6);
+    }
     // view-perpendicular "left" in the XZ plane
     let px = vz;
     let pz = -vx;
