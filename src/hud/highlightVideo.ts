@@ -73,7 +73,7 @@ export class HighlightVideo {
       <!-- Center Stunt Banner -->
       <div class="highlight-stunt-banner">
         <span class="highlight-stunt-rating">SSS · APEX STUNT</span>
-        <h2 class="highlight-stunt-title">破空飞跃 · 穿云过门</h2>
+        <h2 class="highlight-stunt-title"></h2>
         <p class="highlight-stunt-detail">毫秒精准 · 气动拉满 · 全场焦点</p>
       </div>
 

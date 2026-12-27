@@ -740,7 +740,6 @@ const highlightReplayMissileStates = Array.from({ length: 4 }, (_, m) => ({
   dwellProgress: 0,
   kind: (m % 2 === 1 ? 'shark' : 'tomahawk') as 'tomahawk' | 'shark',
 }));
-let pendingFailureNewBest = false;
 let newBestThisRun = false;
 let medalEarnedThisRun = false;
 let ordinaryNewThisRun = false;
@@ -1825,7 +1824,7 @@ function startRetryLesson(continueToHonors = false): void {
   audio.setScene('lesson');
   mixer.setVisible(true);
   hud.showRetryLesson(
-    result, currentRun, repeatCount, pendingFailureNewBest, activeInputDevice, coachArmed, drivingCoach.progress.mastery,
+    result, currentRun, repeatCount, result.newBest, activeInputDevice, coachArmed, drivingCoach.progress.mastery,
     continueToHonors,
   );
   syncDrivingCoachUi();
@@ -2074,7 +2073,6 @@ function resetRace(): void {
   highlightVideo.hide();
   stage.setPresentationRatioOverride(null);
   highlightRecorder.reset();
-  pendingFailureNewBest = false;
   newBestThisRun = false;
   medalEarnedThisRun = false;
   ordinaryNewThisRun = false;
@@ -3378,15 +3376,7 @@ function step(dt: number, _t: number, present: boolean): void {
           playerPassedFlights.push(i);
           honors.award('flight.ace', i, HONOR_DEFINITIONS['flight.ace'].value, race.raceTime);
           if (i === 0) {
-            highlightRecorder.tagEvent(
-              'flight',
-              220,
-              race.raceTime,
-              '穿云破空 · 极速翱翔',
-              '天际光门 · 零误差穿透',
-              '绝顶破空',
-              '[ SSS · 极速传说 ]',
-            );
+            highlightRecorder.tagGatePass(race.raceTime, state.speed);
           }
           if (maxCorridorDangerThisFlight[i] >= 0.38) {
             honors.award('flight.clutch', i, HONOR_DEFINITIONS['flight.clutch'].value, race.raceTime);
@@ -3816,10 +3806,9 @@ function step(dt: number, _t: number, present: boolean): void {
       audio.defeat();
       pipeline.pulse('defeat', 1.35);
       if (race.challengeResult) {
-        const progressBest = records.recordFailure(race.challengeResult);
-        pendingFailureNewBest = newBestThisRun || progressBest;
+        records.recordFailure(race.challengeResult);
         race.challengeResult.ordinaryNew = ordinaryNewThisRun;
-        records.decorateResult(race.challengeResult, pendingFailureNewBest, medalEarnedThisRun);
+        records.decorateResult(race.challengeResult, newBestThisRun, medalEarnedThisRun);
       }
       highlightRecorder.tagDefeat(race.challengeResult?.failure, race.raceTime, boats[0].state.speed, isDuoMode());
       defeatFreezeTimer = DEFEAT_FREEZE_S;

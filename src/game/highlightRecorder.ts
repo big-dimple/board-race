@@ -94,15 +94,6 @@ export class HighlightRecorder {
   private sampleCursor = 0;
   private sampleCount = 0;
 
-  // Fallback defaults
-  private peakStuntScore = 0;
-  private peakStuntTime = 0;
-  private peakStuntKind: StuntKind = 'flight';
-  private peakStuntTitle = '破空翱翔 · 极速穿云';
-  private peakStuntDetail = '天际雾桥 · 完美腾空穿透光门';
-  private peakStuntBadge = '破空神话';
-  private peakStuntRating = '[ SSS · 破空神话 ]';
-
   // Scratch quaternions for slerp
   private readonly qA = new THREE.Quaternion();
   private readonly qB = new THREE.Quaternion();
@@ -124,13 +115,6 @@ export class HighlightRecorder {
     this.sampleCursor = 0;
     this.sampleCount = 0;
     this.candidates.length = 0;
-    this.peakStuntScore = 0;
-    this.peakStuntTime = 0;
-    this.peakStuntKind = 'flight';
-    this.peakStuntTitle = '破空翱翔 · 极速穿云';
-    this.peakStuntDetail = '天际雾桥 · 完美腾空穿透光门';
-    this.peakStuntBadge = '破空神话';
-    this.peakStuntRating = '[ SSS · 破空神话 ]';
   }
 
   recordFrame(
@@ -198,10 +182,10 @@ export class HighlightRecorder {
 
     // Evaluate dynamic positive stunts (High Weight Candidates)
     if (p.flightPhase !== 'surface') {
-      // 1. SSS Flight Corridor Gate Pass (Weight: 100)
+      // A launch alone does not establish that the boat reached the gate.
       const speedKmh = Math.round(p.speed * 3.6);
-      const score = 1200 + Math.min(300, Math.max(0, p.speed - 22) * 15);
-      this.tagCandidate('flight', score, 100, time, `破空翱翔 · ${speedKmh} KM/H 穿云过门`, '天际雾桥 · 完美腾空穿透光门', '破空神话', '[ SSS · 破空神话 ]');
+      this.tagCandidate('flight', 610, 65, time, `腾空瞬间 · ${speedKmh} KM/H`,
+        '离开水面 · 空中滑翔', '凌空一跃', '[ 腾空瞬间 ]');
     } else if (p.drifting && Math.abs(p.lateralG) > 6.5 && p.speed > 10) {
       // 2. SSS Apex High-G Power Drift (Weight: 85)
       const speedKmh = Math.round(p.speed * 3.6);
@@ -221,6 +205,12 @@ export class HighlightRecorder {
 
     this.sampleCursor = (this.sampleCursor + 1) % MAX_SAMPLES;
     if (this.sampleCount < MAX_SAMPLES) this.sampleCount++;
+  }
+
+  tagGatePass(time: number, speed: number): void {
+    const score = 1200 + Math.min(300, Math.max(0, speed - 22) * 15);
+    this.tagCandidate('flight', score, 100, time, `破空翱翔 · ${Math.round(speed * 3.6)} KM/H 穿云过门`,
+      '天际雾桥 · 成功穿过光门', '破空神话', '[ SSS · 破空神话 ]');
   }
 
   tagCandidate(
@@ -365,7 +355,7 @@ export class HighlightRecorder {
       }
     }
 
-    let peakTime = bestCandidate ? bestCandidate.time : this.peakStuntTime;
+    let peakTime = bestCandidate?.time ?? 0;
     if (peakTime <= 0 || peakTime < earliestTime || peakTime > currentTime) {
       peakTime = Math.max(earliestTime + CLIP_DURATION * 0.5, currentTime - 2.0);
     }
@@ -400,12 +390,12 @@ export class HighlightRecorder {
       }
     }
 
-    const stuntKind = bestCandidate ? bestCandidate.kind : this.peakStuntKind;
+    const stuntKind = bestCandidate?.kind ?? 'flight';
     const stuntScore = bestCandidate ? Math.round(bestCandidate.score) : 100;
-    const stuntTitle = bestCandidate ? bestCandidate.title : this.peakStuntTitle;
-    const stuntDetail = bestCandidate ? bestCandidate.detail : this.peakStuntDetail;
-    const stuntBadge = bestCandidate ? bestCandidate.badge : this.peakStuntBadge;
-    const stuntRating = bestCandidate ? bestCandidate.rating : this.peakStuntRating;
+    const stuntTitle = bestCandidate?.title ?? '赛道回放';
+    const stuntDetail = bestCandidate?.detail ?? '本局回顾';
+    const stuntBadge = bestCandidate?.badge ?? '本局回放';
+    const stuntRating = bestCandidate?.rating ?? '[ 本局回放 ]';
 
     return {
       startTime,

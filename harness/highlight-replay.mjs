@@ -47,6 +47,7 @@ async function setup(page, mobile) {
   });
   await page.locator('.highlight-video-overlay.on').waitFor();
   assert.match(await page.locator('.highlight-btn-continue').innerText(), /失败回顾/);
+  assert.doesNotMatch(await page.locator('.highlight-stunt-banner').textContent(), /穿云过门|穿透光门|穿过光门/);
 }
 
 async function mobileCase(browser, width, height) {

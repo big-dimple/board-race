@@ -65,6 +65,11 @@ async function runCase(action) {
     await page.locator('.highlight-btn-continue').tap();
     await page.locator('.hud-retry-lesson.on').waitFor();
     await page.evaluate(() => { window.__harness.advance(1.3); window.__harness.render(); });
+    row.metric = await page.locator('.hud-lesson-metric').textContent();
+    row.routeBest = await page.evaluate(() => JSON.parse(localStorage.getItem('board-race:challenge:v9')).bestRouteProgress);
+    assert.ok(row.routeBest > 0, 'The first off-course run should still save route progress');
+    assert.match(row.metric, /BEST 0/);
+    assert.doesNotMatch(row.metric, /NEW BEST/, 'Route progress alone is not a flight record');
     row.warning = await page.locator('.hud-wrongway').evaluate((el) => {
       const style = getComputedStyle(el); return { active: el.classList.contains('on'), visibility: style.visibility, animation: style.animationName };
     });
